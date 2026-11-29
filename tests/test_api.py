@@ -82,6 +82,28 @@ class Api(unittest.TestCase):
         self.assertEqual(self.c.post("/api/jobs", json={"skill": "painter", "place": "agra", "wage": "abc"}).status_code, 400)
         self.assertEqual(self.c.post("/api/jobs", json={"skill": "painter", "place": "agra", "wage": 5}).status_code, 400)
 
+    def test_parchi_is_a_public_receipt_that_tracks_payment(self):
+        import re
+        j = self.post(head=2)["job"]
+        self.c.post("/api/accept", json={"job_id": j["id"], "phone": "9111111111"})
+        body = self.c.get("/api/sms?phone=9111111111").get_json()[0]["body"]
+        code = re.search(r"/p/([A-Z0-9]{6})", body).group(1)
+        page = self.c.get("/p/" + code).get_data(as_text=True)
+        self.assertIn("Rs 700 / din", page)
+        self.assertIn("XXXXXX1111", page)       # phone numbers are masked on the public page
+        self.assertNotIn("9111111111", page)
+        self.assertIn("Baaki", page)
+        self.c.post("/api/checkin", json={"phone": "9111111111", "got_work": True, "paid": False})
+        self.assertIn("NAHI MILA", self.c.get("/p/" + code).get_data(as_text=True))
+        self.assertEqual(self.c.get("/p/NOPE99").status_code, 404)
+
+    def test_employer_pay_record_endpoint(self):
+        self.assertIsNone(self.c.get("/api/employer?phone=9000000001").get_json()["pay_pct"])
+        j = self.post()["job"]
+        self.c.post("/api/accept", json={"job_id": j["id"], "phone": "9111111111"})
+        self.c.post("/api/checkin", json={"phone": "9111111111", "got_work": True, "paid": False})
+        self.assertEqual(self.c.get("/api/employer?phone=9000000001").get_json()["pay_pct"], 0)
+
     def test_report_requests_callback(self):
         self.assertTrue(self.c.post("/api/report", json={"phone": "9", "note": "x"}).get_json()["callback"])
 

@@ -12,6 +12,12 @@
   // message = {rom, hi, en}. rom is shown on screen, hi is spoken (hi-IN TTS), en for English speakers.
   const mk = (rom, hi, en) => ({ rom, hi, en: en || rom });
   const L = (fn) => mk(fn("rom"), fn("hi"), fn("en"));
+  // The employer's payment record is read aloud BEFORE the worker commits. Silent on new employers (no record yet).
+  const payNote = (j) => j.pay_pct == null ? null : j.pay_pct >= 80
+    ? mk("Is malik ka paisa dene ka record achha hai.", "इस मालिक का पैसा देने का रिकॉर्ड अच्छा है।", "This employer has a good record of paying on time.")
+    : j.pay_pct < 60
+      ? mk("Savdhan: is malik ne kuch logon ko poora paisa nahi diya.", "सावधान: इस मालिक ने कुछ लोगों को पूरा पैसा नहीं दिया।", "Careful: this employer has not paid some workers in full.")
+      : null;
   const cat = (a, b) => mk(a.rom + " " + b.rom, a.hi + " " + b.hi, a.en + " " + b.en);
 
   const lab = {
@@ -82,9 +88,12 @@
     }
     reset() {
       this.step = "role"; this.mode = null; this.d = {}; this.fails = {};
-      this.nudged = false; this.rate = null; this.lang = "hi"; this.last = null; this.choice = null; this.jobs = []; this.picked = null; this.posted = null;
+      this.nudged = false; this.prefix = null; this.rate = null; this.lang = "hi"; this.last = null; this.choice = null; this.jobs = []; this.picked = null; this.posted = null;
     }
-    speak(msg) { this.last = msg; this.say(msg, this.lang); }
+    speak(msg) {
+      if (this.prefix) { const p = this.prefix; this.prefix = null; msg = { rom: p.rom + " " + msg.rom, hi: p.hi + " " + msg.hi, en: p.en + " " + msg.en }; }
+      this.last = msg; this.say(msg, this.lang);
+    }
     start() { this.reset(); this.speak(M.greet); }
 
     async input(raw, confidence) {
@@ -199,6 +208,14 @@
       if (s) this.d.skill = s;
       if (p && conf >= 0.5) this.d.place = p;
       if (r === "worker" && dd) this.d.days = dd;
+      if (r === "employer") {
+        const e = await this.api("GET", `/api/employer?phone=${this.phone}`);
+        if (e && e.pay_pct != null && e.pay_pct < 60) {
+          this.prefix = L((k) => k === "en"
+            ? `Please note: your pay record is only ${e.pay_pct} percent, so fewer workers will come. Pay pending wages first.`
+            : `Dhyan dijiye: aapka paisa dene ka score sirf ${N.speakNum(e.pay_pct, k)} pratishat hai. Isliye kam worker aayenge. Pehle purana paisa chukayiye.`.replace("pratishat", k === "hi" ? "प्रतिशत" : "pratishat"));
+        }
+      }
       return this.askNext();
     }
 
@@ -224,7 +241,7 @@
       this.step = "pick";
       const ord = [["Pehla", "पहला", "First"], ["Doosra", "दूसरा", "Second"]];
       return this.speak(L((k) => {
-        const parts = jobs.map((j, i) => `${ord[i][k === "hi" ? 1 : k === "en" ? 2 : 0]}: ${lab.wage(j.wage)[k]}, ${N.speakHour(j.start_hour, k)}.`).join(" ");
+        const parts = jobs.map((j, i) => { const n = payNote(j); return `${ord[i][k === "hi" ? 1 : k === "en" ? 2 : 0]}: ${lab.wage(j.wage)[k]}, ${N.speakHour(j.start_hour, k)}.${n ? " " + n[k] : ""}`; }).join(" ");
         const head = k === "en" ? `${jobs.length} jobs found in ${lab.place(place).en}.` : k === "hi" ? `${lab.place(place).hi} में ${jobs.length} काम मिले।` : `${lab.place(place).rom} mein ${jobs.length} kaam mile.`;
         const tail = k === "en" ? "Say 'one' or 'two'." : k === "hi" ? "पहले के लिए 'एक', दूसरे के लिए 'दो' बोलिए।" : "Pehle ke liye 'ek', doosre ke liye 'do' boliye.";
         return `${head} ${parts} ${tail}`;
@@ -240,9 +257,10 @@
     confirmPick() {
       const j = this.picked;
       this.step = "confirm_pick";
+      const n = payNote(j);
       return this.speak(L((k) => k === "en"
-        ? `${lab.wage(j.wage).en}, ${N.speakHour(j.start_hour, "en")}, with ${j.employer_name}. Shall I lock it?`
-        : `${lab.wage(j.wage)[k]}, ${N.speakHour(j.start_hour, k)}, ${j.employer_name}. ${k === "hi" ? "पक्का करें? 'हाँ' या 'नहीं' बोलिए।" : "Pakka karein? 'Haan' ya 'Nahi' boliye."}`));
+        ? `${lab.wage(j.wage).en}, ${N.speakHour(j.start_hour, "en")}, with ${j.employer_name}.${n ? " " + n.en : ""} Shall I lock it?`
+        : `${lab.wage(j.wage)[k]}, ${N.speakHour(j.start_hour, k)}, ${j.employer_name}.${n ? " " + n[k] : ""} ${k === "hi" ? "पक्का करें? 'हाँ' या 'नहीं' बोलिए।" : "Pakka karein? 'Haan' ya 'Nahi' boliye."}`));
     }
     on_confirm_pick(text, conf) {
       return this.yesNo(text, conf, async () => {

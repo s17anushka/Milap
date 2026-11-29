@@ -39,11 +39,16 @@ const ok = (c, m) => { assert.ok(c, m); passed++; };
     await d.input("haan"); ok(/Badhai ho/.test(last()), last());
     const sms = await api("GET", "/api/sms?phone=9199990001");
     ok(sms.length === 1 && /Kaam pakka/.test(sms[0].body), "worker's own inbox has the address SMS");
+    const code1 = (sms[0].body.match(/\/p\/([A-Z0-9]{6})/) || [])[1];
+    ok(code1, "SMS carries a parchi link");
+    ok(/Rs 700 \/ din/.test(await (await fetch(BASE + "/p/" + code1)).text()), "parchi page shows the agreed wage");
+    global.__code1 = code1;
     ok((await api("GET", "/api/sms?phone=9000000001")).some((s) => /aa raha hai/.test(s.body)), "employer notified on their number");
     said.forEach((s) => ok(!/\b700\b|\b650\b/.test(s.rom), "numbers spoken in words: " + s.rom));
     d.checkin(); ok(/Kaam mila/.test(last()));
     await d.input("haan"); ok(/Paisa poora mila/.test(last()), "asks about payment: " + last());
     await d.input("haan"); ok(/Bahut accha/.test(last()));
+    ok(/Poora mila/.test(await (await fetch(BASE + "/p/" + global.__code1)).text()), "parchi updated to 'paid in full'");
     const js = await api("GET", "/api/jobs?skill=painter&place=noida62&days=1");
     ok(js[0].rating > 4.0 && js[0].pay_pct === 100, "rating and pay score built from a real check-in");
   }
@@ -158,6 +163,22 @@ const ok = (c, m) => { assert.ok(c, m); passed++; };
     const board = await api("GET", "/api/board");
     ok(board.find((x) => x.employer_name === "Anwar Traders").pay_pct === 0, "employer pay score fell to 0%");
     ok((await api("GET", "/api/stats")).unpaid_flagged === 1, "unpaid wage opened a callback");
+    const code2 = ((await api("GET", "/api/sms?phone=9199990012"))[0].body.match(/\/p\/([A-Z0-9]{6})/) || [])[1];
+    ok(/NAHI MILA/.test(await (await fetch(BASE + "/p/" + code2)).text()), "parchi is the worker's proof of unpaid wages");
+  }
+
+  // 12. Reputation that speaks: employer with a bad pay record is warned; workers hear it before committing
+  {
+    const e = make("9000000003");
+    e.d.start(); await e.d.input("kaam lagana hai");
+    ok(/score sirf 0 pratishat/.test(e.last()) && /Kaunsa kaam karwana hai/.test(e.last()), "employer warned about own pay record: " + e.last());
+    await postJob({ skill: "loader", place: "azadpur", wage: 650, phone: "9000000003", name: "Anwar Traders" });
+    const w = make("9199990020");
+    w.d.start(); await w.d.input("kaam chahiye"); await w.d.input("loader"); await w.d.input("azadpur"); await w.d.input("aaj ke liye"); await w.d.input("haan");
+    ok(/Savdhan: is malik ne kuch logon ko poora paisa nahi diya/.test(w.last()), "worker hears the warning before committing: " + w.last());
+    const good = make("9199990021");
+    good.d.start(); await good.d.input("kaam chahiye"); await good.d.input("painter"); await good.d.input("sector 62"); await good.d.input("aaj ke liye"); await good.d.input("haan");
+    ok(/paisa dene ka record achha hai/.test(good.last()), "good payers are praised: " + good.last());
   }
 
   console.log(`Flow: ${passed} checks passed`);

@@ -20,9 +20,30 @@
   <label class="me">Mera number <input id="phone" inputmode="numeric" maxlength="10" aria-label="Phone number"></label>
 </header>
 
+<p class="micwarn dbwarn" id="dbWarn" hidden></p>
+<section class="how" aria-label="Milap kaise kaam karta hai">
+  <div class="steps">
+    <div><i>🎙</i><b>1. Boliye</b><span>"Kaam chahiye" ya "Kaam lagana hai". Typing nahi, app seekhna nahi.</span></div>
+    <div><i>🤝</i><b>2. Match</b><span>Kaam aur jagah se worker aur malik turant milte hain.</span></div>
+    <div><i>💬</i><b>3. Pakki parchi</b><span>Address aur mazdoori SMS mein, saath mein ek link jo wage ka saboot hai.</span></div>
+    <div><i>💰</i><b>4. Paisa check</b><span>Shaam ko "paisa mila?" Nahi mila to team call karti hai aur malik ka score girta hai.</span></div>
+  </div>
+  <ul class="usp">
+    <li>💰 <b>Paisa protection:</b> kaam ke baad Milap khud poochta hai "paisa mila?" aur record rakhta hai</li>
+    <li>🧾 <b>Pakki parchi:</b> bolchal ke wage ka shareable saboot</li>
+    <li>🔊 <b>Bolta hua record:</b> kaam lene se pehle malik ka paisa dene ka record sunaya jata hai</li>
+  </ul>
+  <button id="demo" class="demo">▶ Poori kahani dekho <small>(30 second)</small></button>
+  <div class="demolog" id="demoLog" hidden></div>
+</section>
+
 <main>
   <section class="stage" aria-label="Voice call">
     <div class="state" id="status">Call shuru karne ke liye mic dabaiye</div>
+    <div class="vrow"><button id="vtest" type="button">🔊 Awaaz test</button><button id="mtest" type="button">🎙 Mic test</button><span id="voiceNote"></span></div>
+
+    <div class="levelBox" id="levelBox" hidden><i id="level"></i></div>
+    <p class="micwarn" id="micWarn" role="alert" hidden></p>
 
     <div class="say" id="sayBox" aria-live="polite">
       <p id="caption">Mic dabaiye aur boliye<br><em>"Kaam chahiye"</em> ya <em>"Kaam lagana hai"</em></p>

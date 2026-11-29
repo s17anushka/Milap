@@ -1,18 +1,28 @@
 """Milap backend: voice-first job matching for daily-wage workers.
 
-Flask + SQLite. The browser (or a telephony webhook such as Twilio/Exotel)
+Flask + SQLite locally, Postgres (DATABASE_URL, e.g. Neon on Vercel) when deployed. The browser (or a telephony webhook such as Twilio/Exotel)
 does speech-to-text and text-to-speech; this API holds jobs, workers,
 matching, the SMS outbox and the trust loop (end-of-day check-in).
 """
+import html
 import os
+import secrets
 import sqlite3
 import time
+from datetime import datetime, timedelta, timezone
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, Response, g, jsonify, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 app = Flask(__name__, static_folder="static", static_url_path="")
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)  # correct https links behind Vercel / any proxy
+
+# Postgres when DATABASE_URL (or Vercel/Neon's POSTGRES_URL) is set; otherwise a local SQLite file.
+DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or ""
+USE_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+ON_VERCEL = bool(os.environ.get("VERCEL"))
 app.config["DB_PATH"] = os.environ.get(
-    "MILAP_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "milap.db")
+    "MILAP_DB", "/tmp/milap.db" if ON_VERCEL else os.path.join(os.path.dirname(os.path.abspath(__file__)), "milap.db")
 )
 
 SKILL_ROMAN = {
@@ -43,7 +53,7 @@ CREATE TABLE IF NOT EXISTS workers (
 );
 CREATE TABLE IF NOT EXISTS matches (
   id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER, worker_phone TEXT,
-  status TEXT, created REAL
+  status TEXT, created REAL, code TEXT, paid INTEGER
 );
 CREATE TABLE IF NOT EXISTS sms (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_phone TEXT, body TEXT, ts REAL
@@ -88,10 +98,57 @@ def resolve_place(db, place):
     return best
 
 
+class Row(dict):
+    """Row that works by name (row["wage"]) and by position (row[0]), like sqlite3.Row."""
+
+    def __getitem__(self, k):
+        return list(self.values())[k] if isinstance(k, int) else dict.__getitem__(self, k)
+
+
+def _pg_rows(cursor):
+    cols = [c.name for c in cursor.description] if cursor.description else []
+    return lambda values: Row(zip(cols, values))
+
+
+class PgDB:
+    """Tiny adapter so the same SQL runs on Postgres (psycopg 3): ? placeholders, dict-like rows."""
+
+    def __init__(self, url):
+        import psycopg  # imported lazily so SQLite-only runs do not need it
+
+        self.conn = psycopg.connect(url, connect_timeout=10)
+
+    def execute(self, sql, params=()):
+        cur = self.conn.cursor(row_factory=_pg_rows)
+        cur.execute(sql.replace("?", "%s"), params or None)
+        return cur
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+
+def schema_sql():
+    if not USE_PG:
+        return SCHEMA
+    return SCHEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY").replace(" REAL", " DOUBLE PRECISION")
+
+
+def insert_id(db, sql, params):
+    if USE_PG:
+        return db.execute(sql + " RETURNING id", params).fetchone()["id"]
+    return db.execute(sql, params).lastrowid
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(app.config["DB_PATH"])
-        g.db.row_factory = sqlite3.Row
+        if USE_PG:
+            g.db = PgDB(DATABASE_URL)
+        else:
+            g.db = sqlite3.connect(app.config["DB_PATH"])
+            g.db.row_factory = sqlite3.Row
     return g.db
 
 
@@ -102,16 +159,34 @@ def close_db(_exc):
         db.close()
 
 
+TABLES = ("employers", "jobs", "workers", "matches", "sms", "reports")
+
+
 def init_db(reset=False):
     """Schema only. There is no seed data: every job, worker and employer comes from a real call."""
+    if USE_PG:
+        db = PgDB(DATABASE_URL)
+        try:
+            db.execute("SELECT pg_advisory_xact_lock(7342)")  # concurrent cold starts must not race
+            if reset:
+                for t in TABLES:
+                    db.execute(f"DROP TABLE IF EXISTS {t} CASCADE")
+            for stmt in schema_sql().split(";"):
+                if stmt.strip():
+                    db.execute(stmt)
+            db.commit()
+        finally:
+            db.close()
+        return
     path = app.config["DB_PATH"]
     if reset and os.path.exists(path):
         os.remove(path)
     db = sqlite3.connect(path)
     db.executescript(SCHEMA)
-    for col in ("paid_ok", "paid_total"):
+    for tbl, col, typ in (("employers", "paid_ok", "INTEGER DEFAULT 0"), ("employers", "paid_total", "INTEGER DEFAULT 0"),
+                          ("matches", "code", "TEXT"), ("matches", "paid", "INTEGER")):
         try:
-            db.execute(f"ALTER TABLE employers ADD COLUMN {col} INTEGER DEFAULT 0")
+            db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {typ}")
         except sqlite3.OperationalError:
             pass
     db.commit()
@@ -141,6 +216,7 @@ def job_dict(db, row):
         "verified": bool(emp and emp["total"] >= 3 and emp["good"] / emp["total"] >= 0.8),
         "rating": rating_of(emp) if emp else 4.0,
         "pay_pct": round(100 * emp["paid_ok"] / emp["paid_total"]) if emp and emp["paid_total"] else None,
+        "paid_total": emp["paid_total"] if emp else 0,
     }
 
 
@@ -189,14 +265,15 @@ def post_job():
     place = resolve_place(db, d.get("place", ""))
     if d.get("skill") not in SKILL_ROMAN or not place or not 200 <= wage <= 3000:
         return jsonify({"error": "invalid skill or wage"}), 400
-    cur = db.execute(
+    new_id = insert_id(
+        db,
         "INSERT INTO jobs (employer_phone,skill,place,wage,start_hour,days,headcount,address,created)"
         " VALUES (?,?,?,?,?,?,?,?,?)",
         (phone, d["skill"], place, wage, int(d.get("start_hour", 8)), int(d.get("days", 1)),
          head, d.get("address", "Employer will share"), time.time()),
     )
     db.commit()
-    job = job_dict(db, db.execute("SELECT * FROM jobs WHERE id=?", (cur.lastrowid,)).fetchone())
+    job = job_dict(db, db.execute("SELECT * FROM jobs WHERE id=?", (new_id,)).fetchone())
     workers = db.execute(
         "SELECT * FROM workers WHERE skill=? AND place=? AND available=1 ORDER BY rating DESC LIMIT ?",
         (d["skill"], place, head),
@@ -244,20 +321,22 @@ def accept():
     ).fetchone():
         return jsonify({"error": "already accepted"}), 409
     db.execute("UPDATE jobs SET filled=filled+1 WHERE id=?", (job["id"],))
+    code = new_code(db)
     db.execute(
-        "INSERT INTO matches (job_id, worker_phone, status, created) VALUES (?,?,?,?)",
-        (job["id"], phone, "accepted", time.time()),
+        "INSERT INTO matches (job_id, worker_phone, status, created, code) VALUES (?,?,?,?,?)",
+        (job["id"], phone, "accepted", time.time(), code),
     )
     jd = job_dict(db, job)
+    link = request.url_root.rstrip("/") + "/p/" + code
     send_sms(
         db, phone,
         f"Milap: Kaam pakka! {SKILL_ROMAN[jd['skill']]}, Rs {jd['wage']}/din, {when(jd['start_hour'])}. "
         f"Pata: {jd['address']}. Malik: {jd['employer_name']} {jd['employer_phone']}. "
-        f"Rating {jd['rating']}/5.",
+        f"Rating {jd['rating']}/5. Pakki parchi (paisa ka saboot): {link}",
     )
     send_sms(
         db, jd["employer_phone"],
-        f"Milap: Ek {SKILL_ROMAN[jd['skill']]} aapke kaam ke liye aa raha hai (worker {phone[-4:]}).",
+        f"Milap: Ek {SKILL_ROMAN[jd['skill']]} aapke kaam ke liye aa raha hai (worker {phone[-4:]}). Parchi: {link}",
     )
     db.commit()
     return jsonify(jd)
@@ -274,13 +353,16 @@ def checkin():
     if not m:
         return jsonify({"updated": False})
     got = bool(d.get("got_work"))
-    db.execute("UPDATE matches SET status=? WHERE id=?", ("worked" if got else "noshow", m["id"]))
+    paid = d.get("paid")
+    db.execute(
+        "UPDATE matches SET status=?, paid=? WHERE id=?",
+        ("worked" if got else "noshow", (1 if paid else 0) if (got and paid is not None) else None, m["id"]),
+    )
     job = db.execute("SELECT * FROM jobs WHERE id=?", (m["job_id"],)).fetchone()
     db.execute(
         "UPDATE employers SET good=good+?, total=total+1 WHERE phone=?",
         (1 if got else 0, job["employer_phone"]),
     )
-    paid = d.get("paid")
     if got and paid is not None:
         db.execute(
             "UPDATE employers SET paid_ok=paid_ok+?, paid_total=paid_total+1 WHERE phone=?",
@@ -359,9 +441,73 @@ def missedcall():
     return jsonify({"callback": True})
 
 
-@app.get("/api/health")
-def health():
+@app.post("/api/reset")
+def reset():
+    """Wipe everything (new demo). Set ALLOW_RESET=0 to disable on a public deployment."""
+    if os.environ.get("ALLOW_RESET", "1") == "0":
+        return jsonify({"error": "reset disabled"}), 403
+    init_db(reset=True)
     return jsonify({"ok": True})
+
+
+@app.get("/api/employer")
+def employer_info():
+    """An employer's payment record, read aloud to workers and warned to the employer themselves."""
+    db = get_db()
+    emp = db.execute("SELECT * FROM employers WHERE phone=?", (request.args.get("phone", ""),)).fetchone()
+    if not emp:
+        return jsonify({"pay_pct": None, "paid_total": 0})
+    pct = round(100 * emp["paid_ok"] / emp["paid_total"]) if emp["paid_total"] else None
+    return jsonify({"pay_pct": pct, "paid_total": emp["paid_total"], "rating": rating_of(emp)})
+
+
+CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I, easy to read out over a phone
+
+
+def new_code(db):
+    while True:
+        c = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
+        if not db.execute("SELECT 1 FROM matches WHERE code=?", (c,)).fetchone():
+            return c
+
+
+def mask(phone):
+    return "XXXXXX" + (phone or "")[-4:]
+
+
+@app.get("/p/<code>")
+def parchi(code):
+    """Pakki parchi: a public, shareable receipt of the verbal agreement and whether the wage was paid."""
+    db = get_db()
+    m = db.execute("SELECT * FROM matches WHERE code=?", (code.upper(),)).fetchone()
+    if not m:
+        return Response("Parchi nahi mili.", status=404)
+    job = db.execute("SELECT * FROM jobs WHERE id=?", (m["job_id"],)).fetchone()
+    jd = job_dict(db, job)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    when_txt = datetime.fromtimestamp(m["created"], ist).strftime("%d %b %Y, %I:%M %p IST")
+    worked = {"accepted": ("Baaki", "wait"), "worked": ("Kaam hua", "ok"), "noshow": ("Worker nahi aaya", "bad")}[m["status"]]
+    paid = ("Baaki (shaam ke check-in mein pata chalega)", "wait") if m["paid"] is None else (
+        ("Poora mila", "ok") if m["paid"] == 1 else ("NAHI MILA. Milap team follow-up kar rahi hai", "bad"))
+    e = html.escape
+    page = f"""<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Milap Pakki Parchi {e(m['code'])}</title><style>
+body{{margin:0;background:#f6ecdb;font:17px/1.45 "Segoe UI",system-ui,"Noto Sans Devanagari",sans-serif;color:#1c2452;display:flex;justify-content:center;padding:18px}}
+.c{{max-width:440px;width:100%;background:#fffaf0;border:2px dashed #c9b384;border-radius:8px 8px 22px 22px;padding:20px}}
+h1{{margin:0;font-size:30px}} small{{color:#7b7566}} .big{{font-size:34px;font-weight:800;margin:10px 0 2px}}
+.r{{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #e6d7bb;padding:9px 0}} .r b{{text-align:right}}
+.ok{{color:#2b7a4b}} .bad{{color:#d8432e}} .wait{{color:#c27d00}} .foot{{margin-top:14px;font-size:13px;color:#7b7566}}
+</style></head><body><div class="c">
+<small>MILAP · PAKKI PARCHI</small><h1>मिलाप</h1>
+<div class="big">Rs {jd['wage']} / din</div><small>{e(SKILL_ROMAN[jd['skill']])} · {e(jd['place_label'])} · {jd['days']} din</small>
+<div class="r"><span>Malik</span><b>{e(jd['employer_name'])} ({mask(jd['employer_phone'])})</b></div>
+<div class="r"><span>Worker</span><b>{mask(m['worker_phone'])}</b></div>
+<div class="r"><span>Tay hua</span><b>{e(when_txt)}</b></div>
+<div class="r"><span>Kaam</span><b class="{worked[1]}">{worked[0]}</b></div>
+<div class="r"><span>Paisa</span><b class="{paid[1]}">{paid[0]}</b></div>
+<div class="foot">Parchi code <b>{e(m['code'])}</b>. Ye bolchal ke wage ka likhit saboot hai. Vivaad ho to ye link dikhaiye.</div>
+</div></body></html>"""
+    return Response(page, mimetype="text/html")
 
 
 @app.get("/api/stats")
@@ -383,10 +529,9 @@ def board():
     return jsonify([job_dict(db, r) for r in rows])
 
 
-@app.post("/api/reset")
-def reset():
-    init_db(reset=True)
-    return jsonify({"ok": True})
+@app.get("/api/health")
+def health():
+    return jsonify({"ok": True, "db": "postgres" if USE_PG else "sqlite", "persistent": USE_PG or not ON_VERCEL})
 
 
 @app.get("/")

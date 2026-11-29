@@ -8,6 +8,7 @@ services:
     environment:
       PORT: "3000"
       MILAP_DB: /data/milap.db
+      DATABASE_URL: "${DATABASE_URL:-}"   # optional: Postgres instead of SQLite
     volumes:
       - milap-data:/data
     healthcheck:

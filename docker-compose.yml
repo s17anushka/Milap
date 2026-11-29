@@ -1,0 +1,21 @@
+# One command:  docker compose up --build   then open http://localhost:3000
+# No API keys and no .env file are needed. Milap runs fully offline except the browser's own speech engine.
+services:
+  milap:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      MILAP_DB: /data/milap.db
+    volumes:
+      - milap-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:3000/api/health')"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  milap-data:

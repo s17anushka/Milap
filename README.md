@@ -1,0 +1,83 @@
+# Milap (मिलाप) – voice-first job matching for India's daily-wage workers
+
+One big mic button. No login, no forms. A worker says *"kaam chahiye"* and gets a confirmed job with an SMS of the address, or an employer says *"kaam lagana hai"* and gets matched workers in a two-minute call.
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+python app.py            # http://localhost:5000  (use Chrome for the mic)
+```
+
+## Run it (one command)
+
+```
+docker compose up --build
+```
+Open http://localhost:3000. No API keys and no `.env` file are needed (see `.env.example` for the two optional settings). Use **Chrome** for the microphone.
+
+Without Docker: `pip install -r requirements.txt && PORT=3000 python app.py`.
+
+**No seed data.** The job board, workers and employers start empty. Everything is created by real calls: open the app in **two browser tabs** (each tab is its own phone number), say *"Kaam lagana hai"* in one and *"Kaam chahiye"* in the other, and the two meet on one live marketplace.
+
+Voice uses the browser's free Web Speech API (hi-IN speech-to-text and text-to-speech). If the mic is blocked, the keypad, the type box and the quick-phrase chips drive the exact same call. Nothing needs an API key.
+
+## Tests
+
+```bash
+node tests/test_nlu.js                       # language checks
+python -m unittest tests.test_api            # API checks (empty DB, own data per test)
+MILAP_DB=/tmp/t.db PORT=5055 python app.py & # then:
+BASE=http://127.0.0.1:5055 node tests/test_flow.js   # end-to-end conversations on an empty DB
+```
+
+## What is built (mapped to the brief)
+
+| Brief | Where |
+|---|---|
+| Hindi greeting, one question per turn, ≤2 short sentences | `static/dialog.js` |
+| Numbers spoken in Hindi ("saat sau", "chhe sau pachaas") | `nlu.js` `speakNum` |
+| Always offer repeat ("phir se") | greeting, pick prompt, 🔁 button, works at every step |
+| Confirm money / place twice before locking | worker: summary → job read-back → lock. Employer: wage confirm → full summary |
+| Noise: never guess money or location | recognition confidence < 0.5 on wage/place → "Dhoop mein awaaz saaf nahi aayi, phir se boliye". Implausible wages (₹5, ₹50000) rejected. Tick **Shor ka test** to demo |
+| After 2 failures switch to a choice list | skill, place, days, wage, count → "painter ke liye 1, electrician ke liye 2 … aur ke liye 5" |
+| Keypad fallback for yes/no and numbers | on-screen keypad, 1 = haan, 2 = nahi |
+| Code-switching, per-utterance language | "₹800 per day, urgent chahiye", "I need painter work in sector 62 today"; replies in English if the user spoke English, otherwise Hindi |
+| Dialect/regional words | palledar, bijli, mistri, avunu (Telugu yes), Devanagari digits, fuzzy place spelling ("azadpoor") |
+| One-sentence intake | "Painter kaam chahiye sector 62 aaj" skips straight to confirmation |
+| SMS with address + employer contact | outbox on the right (swap `send_sms` for Twilio / MSG91 in production) |
+| End-of-day check-in feeds trust | 🌙 button → "Kaam mila?" → employer rating moves (Bayesian average) |
+| Employer flow | post → "3 painter mil gaye. Sab ko bhejoon?" → dispatch SMS to workers |
+| Worker not found | remembered as available; matched when an employer posts later |
+| Missed-call entry (feature phones) | 📞 button: free missed call → SMS → Milap rings back → "Uthaiye" starts the voice call |
+| Market-rate wage nudge | Employer offers well below the live local median → spoken suggestion to raise it (fills faster, protects workers). Uses our own board data, no invented official wage figures |
+| Live "what I understood" chips | 🎨 painter · 📍 Sector 62 · ₹700 shown under the mic so a mis-hearing is visible immediately |
+| Any place, not a fixed list | Say any locality ("Gomti Nagar"); it is read back to confirm, and later spellings ("gomti nagr") match it. Low-confidence audio is never guessed |
+| Pay protection (differentiator) | Evening check-in asks "Kaam mila?" then "Paisa poora mila?". "Nahi" opens a human callback and lowers the employer's public pay score |
+| Trust is earned, not seeded | The ✓ bharosemand badge appears only after an employer completes 3+ check-ins with ≥80% good |
+| Trust and safety | verified-employer ✓ ranks first, ratings, headcount can't be double-booked, ⚠️ "Problem batao" logs a callback request |
+
+## Deploy (judges need a link)
+
+The browser mic only works over **HTTPS** (or localhost). Deploy on Render / Railway / Fly with start command `python app.py` (set `PORT`), and test the public URL in Chrome before recording.
+
+
+## Architecture
+
+```
+Browser / phone call ── STT (hi-IN) ──► dialog.js (state machine + nlu.js)
+                    ◄── TTS (slow Hindi) ──┘        │ REST
+                                              Flask + SQLite (app.py)
+                                   jobs · workers · matches · sms · reports
+```
+
+`dialog.js` and `nlu.js` have no browser dependencies. A Twilio/Exotel webhook can run the same engine server-side with `<Gather input="speech dtmf" language="hi-IN">`.
+
+## Honest limits
+
+- Language understanding is rule-based (fast, offline, testable). It covers the demo's 8 trades, 9 localities and Hindi/Hinglish/English plus some Telugu/Bengali/Bhojpuri words. Production needs real recordings from each region and a noise-robust STT (e.g. Sarvam / Google Chirp) behind the same interface.
+- Employer "trust" comes only from worker check-ins, so a new employer starts unrated; production also needs an ID or deposit check.
+- Web Speech API needs Chrome and a connection. Real deployment is a phone call, which is the target.
+
+---
+

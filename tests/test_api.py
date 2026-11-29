@@ -1,0 +1,90 @@
+"""Run: python -m unittest tests.test_api   (from the milap folder). No seed data: each test builds its own market."""
+import os
+import tempfile
+import unittest
+
+os.environ["MILAP_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
+import app as milap  # noqa: E402
+
+
+class Api(unittest.TestCase):
+    def setUp(self):
+        self.c = milap.app.test_client()
+        self.c.post("/api/reset")
+
+    def post(self, skill="painter", place="noida62", wage=700, head=1, phone="9000000001", **kw):
+        r = self.c.post("/api/jobs", json={"skill": skill, "place": place, "wage": wage, "headcount": head, "phone": phone, **kw})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        return r.get_json()
+
+    def test_starts_empty(self):
+        self.assertEqual(self.c.get("/api/board").get_json(), [])
+        self.assertEqual(self.c.get("/api/stats").get_json()["jobs"], 0)
+
+    def test_search_orders_best_fit_and_caps_at_two(self):
+        for w in (650, 700, 600):
+            self.post(wage=w, head=2)
+        r = self.c.get("/api/jobs?skill=painter&place=noida62&days=1").get_json()
+        self.assertEqual(len(r), 2)
+        self.assertEqual(r[0]["wage"], 700)
+
+    def test_any_place_works_and_spoken_variants_match(self):
+        self.post(place="azadpur mandi", wage=750)
+        self.assertEqual(len(self.c.get("/api/jobs?skill=painter&place=azadpur mandi").get_json()), 1)
+        self.assertEqual(len(self.c.get("/api/jobs?skill=painter&place=azadpur mandy").get_json()), 1)  # one letter off
+        self.assertEqual(len(self.c.get("/api/jobs?skill=painter&place=agra").get_json()), 0)  # never guesses loosely
+
+    def test_accept_sends_two_sms_and_fills_job(self):
+        j = self.post(head=1)["job"]
+        self.assertEqual(self.c.post("/api/accept", json={"job_id": j["id"], "phone": "9111111111"}).status_code, 200)
+        self.assertEqual(self.c.post("/api/accept", json={"job_id": j["id"], "phone": "9222222222"}).status_code, 409)
+        mine = self.c.get("/api/sms?phone=9111111111").get_json()
+        self.assertEqual(len(mine), 1)
+        self.assertIn("Kaam pakka", mine[0]["body"])
+        self.assertTrue(self.c.get("/api/sms?phone=9000000001").get_json())  # employer got theirs
+
+    def test_checkin_builds_rating_and_pay_score(self):
+        j = self.post(head=3)["job"]
+        for w in ("9111111111", "9222222222"):
+            self.c.post("/api/accept", json={"job_id": j["id"], "phone": w})
+        self.c.post("/api/checkin", json={"phone": "9111111111", "got_work": True, "paid": True})
+        r = self.c.post("/api/checkin", json={"phone": "9222222222", "got_work": True, "paid": False})
+        self.assertTrue(r.get_json()["updated"])
+        job = self.c.get("/api/board").get_json()[0]
+        self.assertEqual(job["pay_pct"], 50)
+        stats = self.c.get("/api/stats").get_json()
+        self.assertEqual(stats["unpaid_flagged"], 1)  # unpaid wage auto-opens a callback
+
+    def test_trusted_badge_is_earned_not_seeded(self):
+        j = self.post(head=5)["job"]
+        self.assertFalse(self.c.get("/api/board").get_json()[0]["verified"])
+        for i in range(3):
+            p = f"91000000{i}"
+            self.c.post("/api/accept", json={"job_id": j["id"], "phone": p})
+            self.c.post("/api/checkin", json={"phone": p, "got_work": True, "paid": True})
+        self.assertTrue(self.c.get("/api/board").get_json()[0]["verified"])
+
+    def test_waiting_worker_is_matched_when_employer_posts(self):
+        self.c.post("/api/available", json={"phone": "9555555555", "skill": "mali", "place": "gomti nagar"})
+        r = self.post(skill="mali", place="gomti nagr", head=1)  # misspelt on purpose
+        self.assertEqual([w["phone"] for w in r["workers"]], ["9555555555"])
+        self.assertEqual(self.c.post("/api/dispatch", json={"job_id": r["job"]["id"]}).get_json()["sent"], 1)
+
+    def test_market_rate_uses_live_board(self):
+        self.assertIsNone(self.c.get("/api/rate?skill=painter&place=noida62").get_json()["median"])
+        self.post(wage=700)
+        self.post(wage=650)
+        self.assertEqual(self.c.get("/api/rate?skill=painter&place=noida62").get_json()["median"], 700)
+
+    def test_missed_call_rings_back_and_bad_post_is_400(self):
+        self.assertTrue(self.c.post("/api/missedcall", json={"phone": "9444444444"}).get_json()["callback"])
+        self.assertTrue(any("missed call" in s["body"] for s in self.c.get("/api/sms?phone=9444444444").get_json()))
+        self.assertEqual(self.c.post("/api/jobs", json={"skill": "painter", "place": "agra", "wage": "abc"}).status_code, 400)
+        self.assertEqual(self.c.post("/api/jobs", json={"skill": "painter", "place": "agra", "wage": 5}).status_code, 400)
+
+    def test_report_requests_callback(self):
+        self.assertTrue(self.c.post("/api/report", json={"phone": "9", "note": "x"}).get_json()["callback"])
+
+
+if __name__ == "__main__":
+    unittest.main()

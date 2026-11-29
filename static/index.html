@@ -7,64 +7,83 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>Milap <span>मिलाप</span></h1>
-  <p>Awaaz se kaam. Bas ek button dabaiye aur boliye.</p>
-</header>
-
 <div class="ring" id="ring" hidden>
-  <p>📞 <b>Milap</b> aapko call kar raha hai…</p>
+  <span>📞 <b>Milap</b> aapko call kar raha hai…</span>
   <button id="answer">Uthaiye</button>
 </div>
 
+<header class="top">
+  <div class="brand">
+    <h1>मिलाप</h1>
+    <p><b>Milap</b> · awaaz se kaam, kaam ke baad poora paisa</p>
+  </div>
+  <label class="me">Mera number <input id="phone" inputmode="numeric" maxlength="10" aria-label="Phone number"></label>
+</header>
+
 <main>
-  <section class="phone" aria-label="Voice call">
-    <label class="me">Mera number <input id="phone" inputmode="numeric" maxlength="10" aria-label="Phone number"></label>
-    <div class="status" id="status">Call shuru karne ke liye mic dabaiye</div>
+  <section class="stage" aria-label="Voice call">
+    <div class="state" id="status">Call shuru karne ke liye mic dabaiye</div>
+
+    <div class="say" id="sayBox" aria-live="polite">
+      <p id="caption">Mic dabaiye aur boliye<br><em>"Kaam chahiye"</em> ya <em>"Kaam lagana hai"</em></p>
+    </div>
+    <p class="you" id="you"></p>
 
     <button id="mic" class="mic" aria-label="Mic">
-      <svg viewBox="0 0 24 24" width="64" height="64" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12z"/></svg>
+      <svg viewBox="0 0 24 24" width="54" height="54" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12z"/></svg>
       <span id="micLabel">Shuru karein</span>
     </button>
 
-    <div class="heard" id="heard" aria-label="Maine kya samjha"></div>
-    <div class="chat" id="chat" aria-live="polite"></div>
-
-    <div class="keypad" aria-label="Keypad">
-      <button data-k="1">1<small>haan</small></button>
-      <button data-k="2">2<small>nahi</small></button>
-      <button data-k="3">3</button>
-      <button data-k="4">4</button>
-      <button data-k="5">5<small>aur</small></button>
-      <button id="again" class="wide">🔁 phir se</button>
+    <div class="parchi" aria-label="Maine kya samjha">
+      <div class="parchi-h"><span>PARCHI</span><span>maine yeh samjha</span></div>
+      <div class="heard" id="heard"></div>
     </div>
 
-    <form id="typed" autocomplete="off">
-      <input id="typedIn" placeholder="Mic na chale to yahan likhiye" aria-label="Type">
-      <button>Bhejo</button>
-    </form>
-    <div class="chips" id="chips"></div>
-    <label class="noise"><input type="checkbox" id="noiseSim"> Shor ka test (awaaz kam saaf)</label>
-
-    <div class="actions">
-      <button id="missed">📞 Missed call do</button>
-      <button id="checkin">🌙 Shaam ka check-in</button>
-      <button id="report">⚠️ Problem batao</button>
-      <button id="reset" class="ghost">Sab saaf karo</button>
+    <div class="quick">
+      <button id="missed"><i>📞</i>Missed call</button>
+      <button id="checkin"><i>🌙</i>Check-in</button>
+      <button id="report"><i>⚠️</i>Problem</button>
     </div>
+
+    <details class="more">
+      <summary>Mic na chale? Keypad ya likhkar bhejiye</summary>
+      <div class="keypad" aria-label="Keypad">
+        <button data-k="1">1<small>haan</small></button>
+        <button data-k="2">2<small>nahi</small></button>
+        <button data-k="3">3</button>
+        <button data-k="4">4</button>
+        <button data-k="5">5<small>aur</small></button>
+        <button id="again" class="wide">🔁 phir se</button>
+      </div>
+      <form id="typed" autocomplete="off">
+        <input id="typedIn" placeholder="Yahan likhiye" aria-label="Type">
+        <button>Bhejo</button>
+      </form>
+      <div class="chips" id="chips"></div>
+      <label class="noise"><input type="checkbox" id="noiseSim"> Shor ka test (awaaz kam saaf)</label>
+    </details>
+
+    <details class="more">
+      <summary>Baatcheet ka record</summary>
+      <div class="chat" id="chat"></div>
+    </details>
   </section>
 
-  <aside>
-    <section class="card">
-      <h2>📱 Mere SMS <small>(is number par aaye)</small></h2>
+  <aside class="live">
+    <section class="stats" id="stats" aria-label="Live numbers"></section>
+
+    <section class="panel">
+      <h2>Kaam ka board <small>sirf asli calls se</small></h2>
+      <ul id="board" class="board"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>Mere SMS <small>is number par aaye</small></h2>
       <label class="noise"><input type="checkbox" id="allSms"> Sab ke SMS dikhao</label>
       <ul id="sms" class="sms"></ul>
     </section>
-    <section class="card stats" id="stats" aria-label="Live numbers"></section>
-    <section class="card">
-      <h2>📋 Job board <small>(sirf asli calls se)</small></h2>
-      <ul id="board" class="board"></ul>
-    </section>
+
+    <button id="reset" class="reset">Sab saaf karo (naya demo)</button>
   </aside>
 </main>
 

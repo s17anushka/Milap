@@ -61,6 +61,15 @@ BASE=http://127.0.0.1:5055 node tests/test_flow.js   # end-to-end conversations 
 
 The browser mic only works over **HTTPS** (or localhost). Deploy on Render / Railway / Fly with start command `python app.py` (set `PORT`), and test the public URL in Chrome before recording.
 
+## 3-minute demo script
+
+1. (0:00) Pain point in one sentence. Show the empty board, then in tab 1 post a job as an employer so the board fills live (this is the "no seed" proof).
+2. (0:20) In tab 2 (a different number) tap mic, say **"Kaam chahiye" → "Painter" → "Sector 62" → "Aaj ke liye" → "Haan" → "Ek" → "Haan"**. Show SMS appear.
+3. (1:10) Tick **Shor ka test**, say a location: it refuses to guess. Say it badly twice: keypad choice list appears. Press 1.
+4. (1:45) Code-switch: say *"I need painter work in sector 62 today"* – skips questions, replies in English.
+4b. (1:55) Tap **📞 Missed call do**: SMS appears, phone "rings", tap Uthaiye. This is how a feature-phone user starts.
+5. (2:05) Employer: *"Kaam lagana hai" → painter → Agra → paanch sau → haan → (Milap suggests the local rate) haan → teen → haan → haan*. Show SMS to workers.
+6. (2:40) 🌙 Check-in → "Haan", rating changes. Close on impact line.
 
 ## Architecture
 

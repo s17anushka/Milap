@@ -38,18 +38,22 @@
     d.textContent = text;
     chat.appendChild(d);
     chat.scrollTop = chat.scrollHeight;
+    if (who === "bot") { $("caption").textContent = text; $("you").textContent = ""; }
+    else { const y = $("you"); y.className = "you" + (low ? " low" : ""); y.innerHTML = "Aapne kaha: <b>" + esc(text) + "</b>"; }
   }
 
   /* ----- Text to speech: slow, Hindi voice; then auto-listen (hands-free) ----- */
   const ICON = { painter: "🎨", electrician: "💡", loader: "📦", driver: "🚚", mali: "🌿", mason: "🧱", helper: "👷", domestic: "🏠" };
   function showHeard() {
-    const d = dialog.d || {}, out = [];
-    if (d.skill) out.push((ICON[d.skill] || "") + " " + MilapDialog.lab.skill(d.skill).rom);
-    if (d.place) out.push("📍 " + MilapDialog.lab.place(d.place).rom);
-    if (d.days) out.push("📅 " + MilapDialog.lab.days(d.days).rom);
-    if (d.wage) out.push("₹" + d.wage);
-    if (d.count) out.push("👥 " + d.count);
-    $("heard").innerHTML = out.map((t) => `<span>${esc(t)}</span>`).join("");
+    const d = dialog.d || {}, L = MilapDialog.lab;
+    const slots = [
+      ["Kaam", d.skill && (ICON[d.skill] || "🔧"), d.skill && L.skill(d.skill).rom],
+      ["Jagah", d.place && "📍", d.place && L.place(d.place).rom],
+      ["Din", d.days && "📅", d.days && L.days(d.days).rom],
+      ["Mazdoori", d.wage && "₹", d.wage && d.wage + " / din"],
+    ];
+    if (d.count) slots.push(["Log", "👥", String(d.count)]);
+    $("heard").innerHTML = slots.map(([k, i, v]) => `<div class="slot${v ? " on" : ""}"><i>${v ? i : "·"}</i><span>${v ? esc(v) : "—"}</span><small>${k}</small></div>`).join("");
   }
 
   function say(msg, lang) {
@@ -143,7 +147,7 @@
   $("answer").onclick = () => { $("ring").hidden = true; begin(); };
   $("checkin").onclick = () => { active = true; dialog.checkin(); };
   $("report").onclick = () => { active = true; dialog.report(); };
-  $("reset").onclick = async () => { stopListening(); if (synth) synth.cancel(); await api("POST", "/api/reset"); active = false; chat.innerHTML = ""; $("heard").innerHTML = ""; dialog.reset(); setState("idle"); refresh(); };
+  $("reset").onclick = async () => { stopListening(); if (synth) synth.cancel(); await api("POST", "/api/reset"); active = false; chat.innerHTML = ""; dialog.reset(); showHeard(); $("caption").innerHTML = "Mic dabaiye aur boliye<br><em>\"Kaam chahiye\"</em> ya <em>\"Kaam lagana hai\"</em>"; $("you").textContent = ""; setState("idle"); refresh(); };
 
   const CHIPS = ["Kaam chahiye", "Painter", "Sector 62", "Aaj ke liye", "Haan", "Ek", "Nahi", "Kaam lagana hai", "saat sau", "do"];
   CHIPS.forEach((c) => { const b = document.createElement("button"); b.type = "button"; b.textContent = c; b.onclick = () => { $("typedIn").value = c; $("typed").requestSubmit(); }; $("chips").appendChild(b); });
@@ -153,9 +157,15 @@
     const mine = !$("allSms").checked;
     const [sms, board, st] = await Promise.all([api("GET", "/api/sms" + (mine ? "?phone=" + encodeURIComponent(dialog.phone) : "")), api("GET", "/api/board"), api("GET", "/api/stats")]);
     $("sms").innerHTML = sms.length ? sms.map((m) => `<li><b>To ${esc(m.to_phone)}</b>${esc(m.body)}</li>`).join("") : '<li class="empty">Is number par abhi koi SMS nahi aaya.</li>';
-    $("board").innerHTML = board.length ? board.map((j) => `<li><span>${ICON[j.skill] || ""} ${esc(j.skill)} · ${esc(j.place_label)}</span><span class="w">₹${j.wage}</span><span class="meta">${esc(j.employer_name)} ${j.verified ? '<span class="tick">✓ bharosemand</span>' : ""} · ★${j.rating}${j.pay_pct != null ? " · 💰 " + j.pay_pct + "% paisa mila" : ""} · ${j.filled}/${j.headcount} bhare</span></li>`).join("") : '<li class="empty">Abhi koi kaam nahi laga. Ek tab mein "Kaam lagana hai" bolkar kaam lagaiye, doosre tab mein "Kaam chahiye" bolkar dhoondhiye.</li>';
+    $("board").innerHTML = board.length ? board.map((j) => {
+      const trusted = j.verified || (j.pay_pct != null && j.pay_pct >= 80);
+      const pay = j.pay_pct == null ? "" : `<span class="tag ${j.pay_pct >= 80 ? "ok" : "bad"}">💰 ${j.pay_pct}% ko paisa mila</span>`;
+      return `<li class="${trusted ? "good" : ""}"><span class="ico">${ICON[j.skill] || "🔧"}</span><span class="t">${esc(j.skill)}<small>${esc(j.place_label)}</small></span><span class="w">₹${j.wage}<small>roz</small></span>` +
+        `<span class="meta"><span>${esc(j.employer_name)}</span><span class="tag">★ ${Number(j.rating).toFixed(1)}</span>${j.verified ? '<span class="tag ok">✓ bharosemand</span>' : ""}${pay}<span class="tag">${j.filled}/${j.headcount} bhare</span></span></li>`;
+    }).join("") : '<li class="empty">Abhi koi kaam nahi laga.<br>Ek tab mein <b>"Kaam lagana hai"</b> boliye, doosre tab mein <b>"Kaam chahiye"</b>.</li>';
     $("stats").innerHTML = [[st.jobs, "kaam lage"], [st.placed, "kaam pakke"], [st.workers_waiting, "worker intezaar mein"], [st.unpaid_flagged, "unpaid flag"]].map(([n, l]) => `<div><b>${n}</b><span>${l}</span></div>`).join("");
   }
   refresh(); setInterval(refresh, 6000);
   setState("idle");
+  showHeard();
 })();

@@ -112,4 +112,13 @@ Browser / phone call ── STT (hi-IN) ──► dialog.js (state machine + nlu
 
 ---
 
+## Submission text
 
+**Pain point.** Daily-wage workers lose ₹500–800 on every day they travel to a chowk or mandi and find no work, because job information reaches them late, through brokers who take 10–20%, or in text-heavy apps they cannot read.
+
+**Impact in India.** About 100 million informal daily-wage workers and their families. One spoken call replaces a morning of waiting: recovering even 2–3 empty days a month is ₹1,500+ per worker. Small employers fill a job in two minutes instead of half a day. A rated, verified loop (end-of-day check-in) makes the system trustworthy in tight chowk communities.
+
+**Note on how Wispr Flow was used (fill in with your real usage before submitting):**
+- Which parts did you dictate (prompts, README, commit messages, demo script)?
+- Did you speak Hinglish test phrases into it to see how the app copes with code-switching?
+- One concrete example of time saved.

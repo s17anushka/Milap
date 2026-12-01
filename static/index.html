@@ -7,67 +7,125 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="ring" id="ring" hidden>
-  <span>📞 <b>Milap</b> aapko call kar raha hai…</span>
-  <button id="answer">Uthaiye</button>
-</div>
 
 <header class="top">
   <div class="brand">
     <h1>मिलाप</h1>
     <p><b>Milap</b> · awaaz se kaam, kaam ke baad poora paisa</p>
   </div>
-  <label class="me">Mera number <input id="phone" inputmode="numeric" maxlength="10" aria-label="Phone number"></label>
+  <label class="me">Mera number
+    <input id="phone" inputmode="numeric" maxlength="10" aria-label="Phone number">
+  </label>
 </header>
 
 <p class="micwarn dbwarn" id="dbWarn" hidden></p>
-<section class="how" aria-label="Milap kaise kaam karta hai">
-  <div class="steps">
-    <div><i>🎙</i><b>1. Boliye</b><span>"Kaam chahiye" ya "Kaam lagana hai". Typing nahi, app seekhna nahi.</span></div>
-    <div><i>🤝</i><b>2. Match</b><span>Kaam aur jagah se worker aur malik turant milte hain.</span></div>
-    <div><i>💬</i><b>3. Pakki parchi</b><span>Address aur mazdoori SMS mein, saath mein ek link jo wage ka saboot hai.</span></div>
-    <div><i>💰</i><b>4. Paisa check</b><span>Shaam ko "paisa mila?" Nahi mila to team call karti hai aur malik ka score girta hai.</span></div>
+
+<section class="role-picker" id="rolePicker" aria-label="Apna role chunein">
+  <div class="role-intro">
+    <span class="eyebrow">EK HI MARKETPLACE · DO TARAF</span>
+    <h2>Aapko kya karna hai?</h2>
+    <p>Apna role chuniye. Phir mic dabakar Milap se baat kijiye.</p>
   </div>
-  <ul class="usp">
-    <li>💰 <b>Paisa protection:</b> kaam ke baad Milap khud poochta hai "paisa mila?" aur record rakhta hai</li>
-    <li>🧾 <b>Pakki parchi:</b> bolchal ke wage ka shareable saboot</li>
-    <li>🔊 <b>Bolta hua record:</b> kaam lene se pehle malik ka paisa dene ka record sunaya jata hai</li>
-  </ul>
-  <button id="demo" class="demo">▶ Poori kahani dekho <small>(30 second)</small></button>
-  <div class="demolog" id="demoLog" hidden></div>
+
+  <div class="role-options">
+    <button class="role-card employer" id="employerRole" type="button" aria-pressed="false">
+      <span class="role-icon">🏗️</span>
+      <span class="role-copy">
+        <b>मुझे काम लगाना है</b>
+        <small>Employer · Mazdoor hire karein</small>
+      </span>
+      <span class="role-arrow">→</span>
+    </button>
+
+    <button class="role-card worker" id="workerRole" type="button" aria-pressed="false">
+      <span class="role-icon">👷</span>
+      <span class="role-copy">
+        <b>मुझे काम चाहिए</b>
+        <small>Worker · Kaam dhoondhein</small>
+      </span>
+      <span class="role-arrow">→</span>
+    </button>
+  </div>
+
+  <p class="role-hint" id="roleHint">
+    Role select karne ke baad mic se bolna shuru karein.
+  </p>
 </section>
 
-<main>
-  <section class="stage" aria-label="Voice call">
-    <div class="state" id="status">Call shuru karne ke liye mic dabaiye</div>
-    <div class="vrow"><button id="vtest" type="button">🔊 Awaaz test</button><button id="mtest" type="button">🎙 Mic test</button><span id="voiceNote"></span></div>
+<section class="workspace-bar" id="workspaceBar" hidden>
+  <div class="workspace-label" id="workspaceLabel">
+    <span>👷</span>
+    <div>
+      <b>Worker workspace</b>
+      <small>Kaam dhoondhein aur apni baatcheet karein</small>
+    </div>
+  </div>
+  <button type="button" id="changeRole" class="change-role">← Role badlein</button>
+</section>
 
-    <div class="levelBox" id="levelBox" hidden><i id="level"></i></div>
+<main id="workspace" hidden>
+  <section class="stage" aria-label="Voice assistant">
+
+    <div class="active-role" id="activeRole">
+      <span>🎙️</span>
+      <div>
+        <b>Voice assistant</b>
+        <small>Employer ya Worker select karein</small>
+      </div>
+    </div>
+
+    <div class="state" id="status">Pehle apna role chuniye</div>
+
+    <div class="vrow">
+      <button id="vtest" type="button">🔊 Awaaz test</button>
+      <button id="mtest" type="button">🎙 Mic test</button>
+      <span id="voiceNote"></span>
+    </div>
+
+    <div class="levelBox" id="levelBox" hidden>
+      <i id="level"></i>
+    </div>
+
     <p class="micwarn" id="micWarn" role="alert" hidden></p>
 
     <div class="say" id="sayBox" aria-live="polite">
-      <p id="caption">Mic dabaiye aur boliye<br><em>"Kaam chahiye"</em> ya <em>"Kaam lagana hai"</em></p>
+      <p id="caption">
+        Mic dabaiye aur boliye<br>
+        <em>"Kaam chahiye"</em> ya
+        <em>"Kaam lagana hai"</em>
+      </p>
     </div>
+
     <p class="you" id="you"></p>
 
     <button id="mic" class="mic" aria-label="Mic">
-      <svg viewBox="0 0 24 24" width="54" height="54" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12z"/></svg>
+      <svg viewBox="0 0 24 24" width="54" height="54" aria-hidden="true">
+        <path fill="currentColor"
+          d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12z"/>
+      </svg>
       <span id="micLabel">Shuru karein</span>
     </button>
 
     <div class="parchi" aria-label="Maine kya samjha">
-      <div class="parchi-h"><span>PARCHI</span><span>maine yeh samjha</span></div>
+      <div class="parchi-h">
+        <span>PARCHI</span>
+        <span>maine yeh samjha</span>
+      </div>
       <div class="heard" id="heard"></div>
     </div>
 
     <div class="quick">
-      <button id="missed"><i>📞</i>Missed call</button>
-      <button id="checkin"><i>🌙</i>Check-in</button>
-      <button id="report"><i>⚠️</i>Problem</button>
+      <button id="checkin" data-for="worker">
+        <i>🌙</i> Payment check-in
+      </button>
+      <button id="report" data-for="worker">
+        <i>⚠️</i> Report issue
+      </button>
     </div>
 
     <details class="more">
       <summary>Mic na chale? Keypad ya likhkar bhejiye</summary>
+
       <div class="keypad" aria-label="Keypad">
         <button data-k="1">1<small>haan</small></button>
         <button data-k="2">2<small>nahi</small></button>
@@ -76,12 +134,13 @@
         <button data-k="5">5<small>aur</small></button>
         <button id="again" class="wide">🔁 phir se</button>
       </div>
+
       <form id="typed" autocomplete="off">
         <input id="typedIn" placeholder="Yahan likhiye" aria-label="Type">
         <button>Bhejo</button>
       </form>
+
       <div class="chips" id="chips"></div>
-      <label class="noise"><input type="checkbox" id="noiseSim"> Shor ka test (awaaz kam saaf)</label>
     </details>
 
     <details class="more">
@@ -94,17 +153,12 @@
     <section class="stats" id="stats" aria-label="Live numbers"></section>
 
     <section class="panel">
-      <h2>Kaam ka board <small>sirf asli calls se</small></h2>
+      <h2 id="boardTitle">
+        Aapke liye kaam
+        <small>live marketplace</small>
+      </h2>
       <ul id="board" class="board"></ul>
     </section>
-
-    <section class="panel">
-      <h2>Mere SMS <small>is number par aaye</small></h2>
-      <label class="noise"><input type="checkbox" id="allSms"> Sab ke SMS dikhao</label>
-      <ul id="sms" class="sms"></ul>
-    </section>
-
-    <button id="reset" class="reset">Sab saaf karo (naya demo)</button>
   </aside>
 </main>
 

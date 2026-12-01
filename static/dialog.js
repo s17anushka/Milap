@@ -271,7 +271,11 @@
           return this.search();
         }
         this.step = "done";
-        this.speak(mk("Badhai ho! Kaam pakka. Thikane ka SMS aayega.", "बधाई हो! काम पक्का। ठिकाने का SMS आएगा।", "Congratulations! The job is yours. An SMS with the address is coming."));
+        this.speak(mk(
+        "Badhai ho! Kaam pakka ho gaya hai.",
+        "बधाई हो! काम पक्का हो गया है।",
+        "Congratulations! Your job has been confirmed."
+        ));
       }, () => {
         if (this.jobs.length > 1) { this.step = "pick"; return this.speak(M.pickKeys); }
         this.step = "done";
@@ -302,7 +306,11 @@
       }, async () => {
         await this.api("POST", "/api/checkin", { phone: this.phone, got_work: true, paid: false });
         this.onChange(); this.step = "done";
-        this.speak(mk("Maaf kijiye. Hamari team aapko aaj hi call karegi, aur malik ka pay score kam hoga.", "माफ़ कीजिए। हमारी टीम आपको आज ही कॉल करेगी, और मालिक का पे स्कोर कम होगा।", "Sorry. Our team will call you today, and the employer's pay score drops."));
+        this.speak(mk(
+       "Aapki payment problem record ho gayi hai.",
+       "आपकी पेमेंट समस्या रिकॉर्ड हो गई है।",
+       "Your payment issue has been recorded."
+       ));
       });
     }
 

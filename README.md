@@ -106,3 +106,5 @@ Milap follows a lightweight client-server architecture.
         +---------------------+
         |     SQLite DB       |
         +---------------------+
+---
+

@@ -237,9 +237,13 @@ def search_jobs():
     db = get_db()
     skill = request.args.get("skill", "")
     place = resolve_place(db, request.args.get("place", ""))
-    days = int(request.args.get("days", 1) or 1)
+    try:
+        days = max(1, min(int(request.args.get("days", 1) or 1), 30))
+    except (TypeError, ValueError):
+        days = 1
     rows = db.execute(
-        "SELECT * FROM jobs WHERE skill=? AND place=? AND filled<headcount", (skill, place)
+        "SELECT * FROM jobs WHERE skill=? AND place=? AND filled<headcount AND created>?",
+        (skill, place, time.time() - 48 * 3600),
     ).fetchall()
     jobs = [job_dict(db, r) for r in rows]
     # Best duration fit first, then verified employers, then wage.
@@ -313,14 +317,18 @@ def accept():
     d = request.get_json(force=True)
     job = db.execute("SELECT * FROM jobs WHERE id=?", (d["job_id"],)).fetchone()
     phone = d["phone"]
-    if not job or job["filled"] >= job["headcount"]:
-        return jsonify({"error": "job filled"}), 409
+    if not job:
+        return jsonify({"error": "job not found"}), 404
     if db.execute(
         "SELECT 1 FROM matches WHERE job_id=? AND worker_phone=? AND status='accepted'",
         (job["id"], phone),
     ).fetchone():
         return jsonify({"error": "already accepted"}), 409
-    db.execute("UPDATE jobs SET filled=filled+1 WHERE id=?", (job["id"],))
+    # Atomic: the filled<headcount check and the increment happen in one statement,
+    # so two workers accepting the last seat at the same moment can never both get in.
+    cur = db.execute("UPDATE jobs SET filled=filled+1 WHERE id=? AND filled<headcount", (job["id"],))
+    if getattr(cur, "rowcount", 0) == 0:
+        return jsonify({"error": "job filled"}), 409
     code = new_code(db)
     db.execute(
         "INSERT INTO matches (job_id, worker_phone, status, created, code) VALUES (?,?,?,?,?)",
@@ -444,7 +452,7 @@ def missedcall():
 @app.post("/api/reset")
 def reset():
     """Wipe everything (new demo). Set ALLOW_RESET=0 to disable on a public deployment."""
-    if os.environ.get("ALLOW_RESET", "1") == "0":
+    if os.environ.get("ALLOW_RESET", "0") != "1":
         return jsonify({"error": "reset disabled"}), 403
     init_db(reset=True)
     return jsonify({"ok": True})

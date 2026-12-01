@@ -177,8 +177,8 @@
     rec = new SR();
     rec.lang = "hi-IN"; // handles Hindi + English code-switching + regional words
     rec.interimResults = true; rec.maxAlternatives = 1;
-    let failed = false;
-    rec.onstart = () => { listening = true; warn(""); setState("listening"); };
+    let failed = false, nsHandled = false;
+    rec.onstart = () => { listening = true; failed = false; nsHandled = false; warn(""); setState("listening"); };
     rec.onresult = (e) => {
       rec._got = true; silent = 0;
       const r = e.results[e.results.length - 1], text = r[0].transcript;
@@ -189,11 +189,19 @@
     };
     rec.onerror = (e) => {
       listening = false;
-      if (e.error === "no-speech" || e.error === "aborted") return;
+      if (e.error === "aborted") return;
+      if (e.error === "no-speech") {
+        // Chrome reports silence as an error, not as an empty onend. Treat it exactly like an
+        // empty hearing: re-prompt (max twice), then fall back to idle — the call never freezes.
+        nsHandled = true;
+        if (active) { if (silent < 2) { silent++; dialog.input("", 0); } else setState("idle"); }
+        return;
+      }
       failed = true;
       warn(MIC_ERR[e.error] || "Mic mein dikkat: " + e.error + ". Keypad ya likhkar bhejiye.");
     };
     rec.onend = () => {
+      if (nsHandled) return;   // no-speech was already handled above; onend always follows onerror
       const was = listening; listening = false;
       if (!active || failed) return setState("idle");
       if (was && silent < 2 && !rec._got) { silent++; dialog.input("", 0); }

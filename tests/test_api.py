@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 os.environ["MILAP_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
+os.environ["ALLOW_RESET"] = "1"   # other tests exercise the reset endpoint
 import app as milap  # noqa: E402
 
 
@@ -103,6 +104,26 @@ class Api(unittest.TestCase):
         self.c.post("/api/accept", json={"job_id": j["id"], "phone": "9111111111"})
         self.c.post("/api/checkin", json={"phone": "9111111111", "got_work": True, "paid": False})
         self.assertEqual(self.c.get("/api/employer?phone=9000000001").get_json()["pay_pct"], 0)
+
+    def test_last_seat_is_atomic(self):
+        j = self.post(head=1)["job"]
+        self.assertEqual(self.c.post("/api/accept", json={"job_id": j["id"], "phone": "9111111111"}).status_code, 200)
+        # the seat is gone: everyone after that gets 409, in any order
+        for p in ("9222222222", "9333333333"):
+            self.assertEqual(self.c.post("/api/accept", json={"job_id": j["id"], "phone": p}).status_code, 409)
+        self.assertEqual(self.c.get("/api/board").get_json()[0]["filled"], 1)
+
+    def test_stale_jobs_are_not_matched(self):
+        import time as _t
+        j = self.post()["job"]
+        db = milap.sqlite3.connect(milap.app.config["DB_PATH"])
+        db.execute("UPDATE jobs SET created=? WHERE id=?", (_t.time() - 3 * 86400, j["id"]))
+        db.commit(); db.close()
+        self.assertEqual(self.c.get("/api/jobs?skill=painter&place=noida62").get_json(), [])
+        self.assertEqual(self.c.get("/api/jobs?skill=painter&place=noida62&days=abc").status_code, 200)  # garbage days -> safe default
+
+    def test_reset_is_locked_by_default(self):
+        self.assertEqual(self.c.post("/api/reset").status_code, 403)
 
     def test_report_requests_callback(self):
         self.assertTrue(self.c.post("/api/report", json={"phone": "9", "note": "x"}).get_json()["callback"])

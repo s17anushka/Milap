@@ -11,6 +11,7 @@ import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 
+import requests
 from flask import Flask, Response, g, jsonify, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -540,6 +541,66 @@ def board():
 @app.get("/api/health")
 def health():
     return jsonify({"ok": True, "db": "postgres" if USE_PG else "sqlite", "persistent": USE_PG or not ON_VERCEL})
+
+
+# ----- Gnani voice (optional). The key stays on the server; without it the browser's own speech is used. -----
+GNANI_BASE = "https://api.vachana.ai"
+GNANI_VOICE = os.environ.get("GNANI_VOICE", "Shivani")  # a timbre-v3.0 voice
+
+
+def gnani_key():
+    return os.environ.get("GNANI_API_KEY", "")
+
+
+def gnani_post(path, **kw):
+    """Call Gnani. Returns the response, or None on any failure (the browser then falls back)."""
+    try:
+        r = requests.post(GNANI_BASE + path, headers={"X-API-Key-ID": gnani_key()}, timeout=20, **kw)
+        r.raise_for_status()
+        return r
+    except requests.RequestException as err:
+        body = err.response.text[:300] if err.response is not None else ""
+        app.logger.warning("Gnani %s failed: %s %s", path, err, body)
+        return None
+
+
+@app.get("/api/voice")
+def voice_status():
+    return jsonify({"gnani": bool(gnani_key())})
+
+
+@app.post("/api/stt")
+def speech_to_text():
+    if not gnani_key():
+        return jsonify({"error": "gnani not configured"}), 503
+    audio = request.files.get("audio")
+    data = audio.read(1_000_001) if audio else b""
+    if not data or len(data) > 1_000_000:  # about 30 s of 16 kHz mono
+        return jsonify({"error": "audio missing or too long"}), 400
+    r = gnani_post("/stt/v3", files={"audio_file": ("speech.wav", data, "audio/wav")}, data={"language_code": "hi-IN"})
+    if r is None:
+        return jsonify({"error": "speech service failed"}), 502
+    return jsonify({"text": r.json().get("transcript", "")})
+
+
+@app.post("/api/tts")
+def text_to_speech():
+    if not gnani_key():
+        return jsonify({"error": "gnani not configured"}), 503
+    d = request.get_json(force=True, silent=True) or {}
+    text = str(d.get("text", "")).strip()
+    if not text or len(text) > 600:
+        return jsonify({"error": "text missing or too long"}), 400
+    r = gnani_post("/api/v1/tts/inference", json={
+        "text": text,
+        "model": "timbre-v3.0",
+        "voice": GNANI_VOICE,
+        "audio_config": {"sample_rate": 16000, "encoding": "linear_pcm", "num_channels": 1,
+                         "sample_width": 2, "container": "wav"},
+    })
+    if r is None:
+        return jsonify({"error": "speech service failed"}), 502
+    return Response(r.content, mimetype="audio/wav")
 
 
 @app.get("/")

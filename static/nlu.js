@@ -33,6 +33,8 @@
     const n = norm(t);
     if (EMPLOYER_W.some((w) => n.includes(w))) return "employer";
     if (WORKER_W.some((w) => n.includes(w))) return "worker";
+    // "mujhe painter chahiye" = someone who wants to hire a painter
+    if (/chahiye|चाहिए/.test(n) && parseSkill(t)) return "employer";
     return null;
   }
 

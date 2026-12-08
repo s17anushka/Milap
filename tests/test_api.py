@@ -128,6 +128,12 @@ class Api(unittest.TestCase):
     def test_report_requests_callback(self):
         self.assertTrue(self.c.post("/api/report", json={"phone": "9", "note": "x"}).get_json()["callback"])
 
+    def test_voice_is_off_without_a_key(self):
+        os.environ.pop("GNANI_API_KEY", None)
+        self.assertFalse(self.c.get("/api/voice").get_json()["gnani"])
+        self.assertEqual(self.c.post("/api/tts", json={"text": "hi"}).status_code, 503)
+        self.assertEqual(self.c.post("/api/stt").status_code, 503)
+
 
 if __name__ == "__main__":
     unittest.main()

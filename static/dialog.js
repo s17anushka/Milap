@@ -95,6 +95,19 @@
       this.last = msg; this.say(msg, this.lang);
     }
     start() { this.reset(); this.speak(M.greet); }
+    startAs(role) { // role comes from the button, so nothing to parse
+      this.reset(); this.mode = role;
+      if (role !== "employer") return this.askNext();
+      return this.warnLowPay().then(() => this.askNext());
+    }
+    async warnLowPay() {
+      const e = await this.api("GET", `/api/employer?phone=${this.phone}`);
+      if (e && e.pay_pct != null && e.pay_pct < 60) {
+        this.prefix = L((k) => k === "en"
+          ? `Please note: your pay record is only ${e.pay_pct} percent, so fewer workers will come. Pay pending wages first.`
+          : `Dhyan dijiye: aapka paisa dene ka score sirf ${N.speakNum(e.pay_pct, k)} pratishat hai. Isliye kam worker aayenge. Pehle purana paisa chukayiye.`.replace("pratishat", k === "hi" ? "प्रतिशत" : "pratishat"));
+      }
+    }
 
     async input(raw, confidence) {
       const text = (raw || "").trim();
@@ -208,14 +221,7 @@
       if (s) this.d.skill = s;
       if (p && conf >= 0.5) this.d.place = p;
       if (r === "worker" && dd) this.d.days = dd;
-      if (r === "employer") {
-        const e = await this.api("GET", `/api/employer?phone=${this.phone}`);
-        if (e && e.pay_pct != null && e.pay_pct < 60) {
-          this.prefix = L((k) => k === "en"
-            ? `Please note: your pay record is only ${e.pay_pct} percent, so fewer workers will come. Pay pending wages first.`
-            : `Dhyan dijiye: aapka paisa dene ka score sirf ${N.speakNum(e.pay_pct, k)} pratishat hai. Isliye kam worker aayenge. Pehle purana paisa chukayiye.`.replace("pratishat", k === "hi" ? "प्रतिशत" : "pratishat"));
-        }
-      }
+      if (r === "employer") await this.warnLowPay();
       return this.askNext();
     }
 

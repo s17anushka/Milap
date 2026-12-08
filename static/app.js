@@ -8,14 +8,21 @@
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
 
-  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;"
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   })[c]);
 
   let active = false;
   let listening = false;
   let rec = null;
   let silent = 0;
+
+  // Gnani voice is used when the server has a key; any failure switches back to the browser's speech.
+  let useGnani = false;
+  fetch("/api/voice").then(r => r.json()).then(r => {
+    useGnani = !!r.gnani;
+    if (useGnani) pickVoice();
+  }).catch(() => {});
 
   async function api(method, url, body) {
     const r = await fetch(url, {
@@ -43,6 +50,10 @@
 
     const note = $("voiceNote");
     if (!note) return;
+    if (useGnani) {
+      note.textContent = "Awaaz: Gnani";
+      return;
+    }
 
     note.textContent = !voices.length
       ? "Is browser mein koi voice nahi mili. Screen par likha dikhega."
@@ -56,7 +67,25 @@
     synth.onvoiceschanged = pickVoice;
   }
 
+  let turn = 0; // a newer prompt or a hush makes older callbacks do nothing
+
+  function hush() {
+    turn++;
+    if (synth) synth.cancel();
+    GnaniVoice.stopSpeaking();
+  }
+
   function speak(msg, english, onDone) {
+    hush();
+    if (!useGnani) return browserSpeak(msg, english, onDone);
+
+    const mine = turn;
+    GnaniVoice.speak(english ? msg.en : msg.hi, () => setState("speaking"))
+      .then(() => { if (mine === turn) onDone(true); })
+      .catch(() => { if (mine === turn) browserSpeak(msg, english, onDone); });
+  }
+
+  function browserSpeak(msg, english, onDone) {
     if (!synth) return onDone(false);
 
     pickVoice();
@@ -204,7 +233,7 @@
     speak(msg, english, (ok) => {
       setState("idle");
 
-      if (!ok && synth) {
+      if (!ok) {
         statusEl.textContent =
           "Awaaz nahi chali. Upar 'Awaaz test' dabaiye.";
       }
@@ -237,7 +266,7 @@
   $("phone").onchange = () => {
     const value = $("phone").value.replace(/\D/g, "").slice(0, 10);
 
-    if (value.length >= 6) {
+    if (value.length === 10) {
       dialog.phone = value;
       sessionStorage.setItem("milapPhone", value);
     } else {
@@ -266,13 +295,15 @@
   function chooseRole(role) {
     if (active) {
       stopListening();
-      if (synth) synth.cancel();
+      hush();
       active = false;
       dialog.reset();
       chat.innerHTML = "";
     }
 
     selectedRole = role;
+    $("employerRole").setAttribute("aria-pressed", role === "employer");
+    $("workerRole").setAttribute("aria-pressed", role === "worker");
     sessionStorage.setItem("milapRole", role);
     document.body.dataset.role = role;
 
@@ -321,7 +352,7 @@
   function backToRoles() {
     if (active) {
       stopListening();
-      if (synth) synth.cancel();
+      hush();
       active = false;
       dialog.reset();
     }
@@ -414,7 +445,7 @@
   };
 
   $("vtest").onclick = () => {
-    if (!synth) {
+    if (!synth && !useGnani) {
       statusEl.textContent =
         "Is browser mein text-to-speech nahi hai. Chrome use kijiye.";
       return;
@@ -451,8 +482,31 @@
     el.textContent = text || "";
   }
 
+  function gnaniListen() {
+    listening = true;
+    GnaniVoice.listen({
+      onStart: () => { warn(""); setState("listening"); },
+      onText: (text) => { listening = false; silent = 0; handle(text, 1); },
+      onSilence: () => {
+        listening = false;
+        if (active && silent < 2) { silent++; dialog.input("", 0); }
+        else setState("idle");
+      },
+      onError: (err) => {
+        listening = false;
+        if (err.name === "NotAllowedError") return warn(MIC_ERR["not-allowed"]);
+        if (err.name === "NotFoundError") return warn(MIC_ERR["audio-capture"]);
+        useGnani = false;
+        pickVoice();
+        startListening();
+      }
+    });
+  }
+
   function startListening() {
-    if (!SR || listening || !active) return;
+    if (listening || !active) return;
+    if (useGnani) return gnaniListen();
+    if (!SR) return;
 
     rec = new SR();
     rec.lang = "hi-IN";
@@ -541,6 +595,7 @@
   }
 
   function stopListening() {
+    GnaniVoice.stop();
     if (rec) {
       try {
         rec.abort();
@@ -569,7 +624,7 @@
     active = true;
     chat.innerHTML = "";
 
-    if (!SR) {
+    if (!SR && !useGnani) {
       warn(
         "Is browser mein speech recognition nahi hai. Chrome use karein, ya keypad/typing use karein."
       );
@@ -605,7 +660,7 @@
       stopListening();
       setState("idle");
     } else {
-      if (synth) synth.cancel();
+      hush();
       startListening();
     }
   };

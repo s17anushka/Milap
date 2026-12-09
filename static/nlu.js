@@ -40,7 +40,7 @@
 
   /* ---------- skills ---------- */
   const SKILLS = {
-    painter: { hi: "पेंटर", en: "painter", alias: ["painter", "paint", "paintar", "penter", "पेंटर", "पेन्टर", "पेंट", "रंग", "rang", "పెయింటర్", "রং"] },
+    painter: { hi: "पेंटर", en: "painter", alias: ["painter", "paint", "paintar", "penter", "पेंटर", "पेन्टर", "पेंट", "रंग", "rang", "putai", "puttai", "पुताई", "पुट्टी", "painting", "पेंटिंग", "rangai", "रंगाई", "colour", "color", "रंग-रोगन", "rogan", "रोगन", "పెయింటర్", "রং"] },
     electrician: { hi: "इलेक्ट्रीशियन", en: "electrician", alias: ["electrician", "electric", "bijli", "बिजली", "इलेक्ट्रीशियन", "इलेक्ट्रिशियन", "lineman", "বিদ্যুৎ"] },
     loader: { hi: "लोडर", en: "loader", alias: ["loader", "loading", "load", "लोडर", "लोडिंग", "palledar", "पल्लेदार", "hamal", "हमाल", "bojha", "बोझा"] },
     driver: { hi: "ड्राइवर", en: "driver", alias: ["driver", "ड्राइवर", "ड्राईवर", "chalak", "चालक", "gaadi", "gadi", "गाड़ी", "ड्राइविंग"] },

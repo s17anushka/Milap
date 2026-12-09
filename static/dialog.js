@@ -84,11 +84,12 @@
       this.api = deps.api;
       this.phone = deps.phone || "91" + String(Math.floor(Math.random() * 1e8)).padStart(8, "0");
       this.onChange = deps.onChange || (() => {});
+      this.understand = deps.understand || null; // optional: (text, step, mode) -> fields from Evon
       this.reset();
     }
     reset() {
       this.step = "role"; this.mode = null; this.d = {}; this.fails = {};
-      this.nudged = false; this.prefix = null; this.rate = null; this.lang = "hi"; this.last = null; this.choice = null; this.jobs = []; this.picked = null; this.posted = null;
+      this.nudged = false; this.prefix = null; this.rate = null; this.lang = "hi"; this.last = null; this.ev = {}; this.choice = null; this.jobs = []; this.picked = null; this.posted = null;
     }
     speak(msg) {
       if (this.prefix) { const p = this.prefix; this.prefix = null; msg = { rom: p.rom + " " + msg.rom, hi: p.hi + " " + msg.hi, en: p.en + " " + msg.en }; }
@@ -116,9 +117,40 @@
       this.lang = N.detectLang(text); // per utterance, not per call
       if (N.isRepeat(text) && this.last) return this.speak(this.last);
       if (this.choice && (await this.tryChoice(text))) return;
+      await this.understandText(text);
+      if (this.ev.lang === "en" || this.ev.lang === "hi") this.lang = this.ev.lang;
+      if (this.ev.repeat && this.last) return this.speak(this.last);
       const h = this["on_" + this.step];
       if (!h) return this.speak(M.greet);
       return h.call(this, text, conf);
+    }
+
+    /* ----- Evon: understand any language; the rules below are the fallback ----- */
+    async understandText(text) {
+      this.ev = {};
+      if (!this.understand || /^[1-5]$/.test(text.trim())) return;
+      try {
+        const r = await this.understand(text, this.step, this.mode);
+        if (r && typeof r === "object") this.ev = r;
+      } catch (_) { /* no Evon: rules still work */ }
+    }
+    evField(field) {
+      const v = this.ev[field];
+      if (v == null || v === "") return null;
+      if (field === "skill") return SK_ORDER.includes(v) ? v : null;
+      if (field === "place") { const s = String(v).trim().toLowerCase(); return s.length >= 2 ? (N.parsePlace(s) || N.extractPlace(s) || s) : null; }
+      const n = Math.round(Number(v));
+      if (!isFinite(n)) return null;
+      const lim = { wage: [200, 3000], count: [1, 20], days: [1, 30] }[field];
+      return lim && n >= lim[0] && n <= lim[1] ? n : null;
+    }
+    prefill(except) { // "Bhopal mein painter chahiye" answers three questions at once
+      const req = this.mode === "worker" ? ["skill", "place", "days"] : ["skill", "place", "count"];
+      for (const f of req) {
+        if (f === except || this.d[f] != null) continue;
+        const v = this.evField(f);
+        if (v != null) this.d[f] = v;
+      }
     }
 
     /* ----- failure ladder ----- */
@@ -191,8 +223,9 @@
     async onField(field, text, conf) {
       const f = FIELDS[field];
       if (f.critical && conf < 0.5) return this.fail(field, true); // never guess on money / location
-      const val = f.parse(text);
+      const val = this.evField(field) ?? f.parse(text);
       if (val == null) return this.fail(field, false);
+      this.prefill(field);
       this.fails[field] = 0;
       return this.setField(field, val);
     }
@@ -204,7 +237,7 @@
 
     async yesNo(text, conf, onYes, onNo) {
       if (conf < 0.4) return this.fail("yn", true, M.ynRetry);
-      const v = yn(text);
+      const v = this.ev.answer === "yes" ? true : this.ev.answer === "no" ? false : yn(text);
       if (v === null) return this.fail("yn", false, M.ynRetry);
       this.fails.yn = 0;
       return v ? onYes() : onNo();
@@ -212,12 +245,13 @@
 
     /* ----- role ----- */
     async on_role(text, conf) {
-      let r = N.parseRole(text);
-      const s = N.parseSkill(text);
+      let r = this.ev.role || N.parseRole(text);
+      const s = this.evField("skill") || N.parseSkill(text);
       if (!r && s) r = "worker";
       if (!r) return this.fail("role", conf < 0.5);
       this.mode = r; this.fails.role = 0;
-      const p = N.parsePlace(text), dd = N.parseDuration(text);
+      const p = this.evField("place") || N.parsePlace(text), dd = this.evField("days") || N.parseDuration(text);
+      if (r === "employer" && this.evField("count")) this.d.count = this.evField("count");
       if (s) this.d.skill = s;
       if (p && conf >= 0.5) this.d.place = p;
       if (r === "worker" && dd) this.d.days = dd;
@@ -254,7 +288,7 @@
       }));
     }
     on_pick(text, conf) {
-      const n = pickIndex(text);
+      const n = this.ev.pick || pickIndex(text);
       if (!n || n > this.jobs.length) return this.fail("pick", conf < 0.5, mk("1 ya 2 boliye.", "1 या 2 बोलिए।", "Say 1 or 2."));
       this.fails.pick = 0;
       this.picked = this.jobs[n - 1];

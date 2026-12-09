@@ -5,7 +5,9 @@ does speech-to-text and text-to-speech; this API holds jobs, workers,
 matching, the SMS outbox and the trust loop (end-of-day check-in).
 """
 import html
+import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -552,10 +554,10 @@ def gnani_key():
     return os.environ.get("GNANI_API_KEY", "")
 
 
-def gnani_post(path, **kw):
+def gnani_post(path, timeout=20, **kw):
     """Call Gnani. Returns the response, or None on any failure (the browser then falls back)."""
     try:
-        r = requests.post(GNANI_BASE + path, headers={"X-API-Key-ID": gnani_key()}, timeout=20, **kw)
+        r = requests.post(GNANI_BASE + path, headers={"X-API-Key-ID": gnani_key()}, timeout=timeout, **kw)
         r.raise_for_status()
         return r
     except requests.RequestException as err:
@@ -577,10 +579,92 @@ def speech_to_text():
     data = audio.read(1_000_001) if audio else b""
     if not data or len(data) > 1_000_000:  # about 30 s of 16 kHz mono
         return jsonify({"error": "audio missing or too long"}), 400
-    r = gnani_post("/stt/v3", files={"audio_file": ("speech.wav", data, "audio/wav")}, data={"language_code": "hi-IN"})
+    # any Indian language (or English) is recognised; fall back to Hindi if auto-detect is refused
+    r = (gnani_post("/stt/v3", files={"audio_file": ("speech.wav", data, "audio/wav")},
+                    data={"language_code": "indic-auto", "model": "prisma-v3.0"})
+         or gnani_post("/stt/v3", files={"audio_file": ("speech.wav", data, "audio/wav")},
+                       data={"language_code": "hi-IN"}))
     if r is None:
         return jsonify({"error": "speech service failed"}), 502
     return jsonify({"text": r.json().get("transcript", "")})
+
+
+EVON_MODELS = [m for m in (os.environ.get("GNANI_LLM_MODEL"), "evon-v3.5", "gnani-evon-3.5") if m]
+SKILL_IDS = list(SKILL_ROMAN)
+ASKED = {
+    "role": "whether they want to find work or give work",
+    "skill": "what kind of work", "place": "where (city or area)", "days": "for how many days",
+    "wage": "how much per day", "count": "how many workers",
+    "confirm": "a yes/no confirmation", "confirm_wage": "a yes/no confirmation of the wage",
+    "confirm_post": "a yes/no confirmation", "nudge": "a yes/no", "dispatch": "a yes/no",
+    "confirm_pick": "a yes/no", "pick": "which of two jobs (first or second)",
+    "checkin": "did you get the work (yes/no)", "checkin_pay": "were you paid in full (yes/no)",
+}
+EVON_PROMPT = """You read what a caller said to a voice service that matches daily-wage workers in India with employers.
+The caller may speak any language (Hindi, English, Hinglish, Tamil, Bengali, Marathi, Telugu...) in any script, with spelling mistakes from speech recognition.
+Answer with ONE JSON object and nothing else. Use null for anything not said. Keys:
+"role": "worker" if they want to find work, "employer" if they want to hire or post work
+"skill": the nearest of painter, electrician, loader, driver, mali, mason, helper, domestic. painter = painting, whitewash, putai, rang-rogan. electrician = wiring, fans, bijli. mali = gardener. mason = raj mistri, bricks, tiles, construction. helper = general labour. domestic = maid, cook, cleaning, house work. Choose the closest one even if the word is new to you.
+"place": city or area as said, in lowercase English letters, without words like "mein" or "in"
+"days": whole number of days (today=1, a week=7, a month=30)
+"wage": whole rupees per day (spoken numbers become digits: "saat sau pachaas"=750, "do hazaar"=2000)
+"count": number of workers
+"answer": "yes" or "no" if they agree or refuse, in any language
+"pick": 1 or 2 if they choose the first or second option
+"repeat": true if they ask to hear it again
+"lang": "en" if they speak English, otherwise "hi"
+The caller was just asked: %s."""
+
+
+def evon_understand(text, step):
+    messages = [{"role": "system", "content": EVON_PROMPT % ASKED.get(step, "something")},
+                {"role": "user", "content": text}]
+    for model in EVON_MODELS:
+        r = gnani_post("/v1/chat/completions", timeout=25, json={
+            "model": model, "messages": messages, "temperature": 0, "max_tokens": 1500, "stream": False})
+        if r is None:
+            continue
+        try:
+            content = r.json()["choices"][0]["message"].get("content") or ""
+            found = re.search(r"\{.*\}", content, re.S)
+            return json.loads(found.group(0)) if found else None
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
+    return None
+
+
+def clean_understood(raw):
+    """Keep only values the rest of the app can safely use."""
+    raw = raw if isinstance(raw, dict) else {}
+
+    def num(key, lo, hi):
+        try:
+            n = round(float(raw.get(key)))
+        except (TypeError, ValueError):
+            return None
+        return n if lo <= n <= hi else None
+
+    place = str(raw.get("place") or "").strip().lower()[:40]
+    return {
+        "role": raw.get("role") if raw.get("role") in ("worker", "employer") else None,
+        "skill": raw.get("skill") if raw.get("skill") in SKILL_IDS else None,
+        "place": place if len(place) >= 2 else None,
+        "days": num("days", 1, 30), "wage": num("wage", 200, 3000), "count": num("count", 1, 20),
+        "answer": raw.get("answer") if raw.get("answer") in ("yes", "no") else None,
+        "pick": num("pick", 1, 2), "repeat": raw.get("repeat") is True,
+        "lang": "en" if raw.get("lang") == "en" else "hi",
+    }
+
+
+@app.post("/api/understand")
+def understand():
+    """Evon turns whatever the caller said (any language) into fields. Empty result = use the built-in rules."""
+    d = request.get_json(force=True, silent=True) or {}
+    text = str(d.get("text", "")).strip()[:300]
+    if not gnani_key() or not text:
+        return jsonify({})
+    raw = evon_understand(text, str(d.get("step", "")))
+    return jsonify(clean_understood(raw) if raw else {})
 
 
 @app.post("/api/tts")

@@ -259,6 +259,7 @@
   const dialog = new MilapDialog.Dialog({
     say,
     api,
+    understand: (text, step, mode) => useGnani ? api("POST", "/api/understand", { text, step, mode }) : null,
     phone: myPhone,
     onChange: refresh
   });

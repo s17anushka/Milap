@@ -134,6 +134,26 @@ class Api(unittest.TestCase):
         self.assertEqual(self.c.post("/api/tts", json={"text": "hi"}).status_code, 503)
         self.assertEqual(self.c.post("/api/stt").status_code, 503)
 
+    def test_understand_maps_free_speech_and_rejects_junk(self):
+        class R:
+            def __init__(self, content): self.content = content
+            def json(self): return {"choices": [{"message": {"content": self.content}}]}
+        os.environ["GNANI_API_KEY"] = "fake"
+        real = milap.gnani_post
+        try:
+            milap.gnani_post = lambda path, **kw: R('<think>hm</think> {"role":"employer","skill":"painter","place":"Bhopal","wage":"750","count":99,"answer":"maybe"}')
+            r = self.c.post("/api/understand", json={"text": "hamein deewar rangne wala chahiye", "step": "role"}).get_json()
+            self.assertEqual((r["role"], r["skill"], r["place"], r["wage"]), ("employer", "painter", "bhopal", 750))
+            self.assertIsNone(r["count"])   # out of range is dropped
+            self.assertIsNone(r["answer"])  # not yes/no is dropped
+            milap.gnani_post = lambda path, **kw: R("sorry I cannot")
+            self.assertEqual(self.c.post("/api/understand", json={"text": "x", "step": "role"}).get_json(), {})
+            milap.gnani_post = lambda path, **kw: None
+            self.assertEqual(self.c.post("/api/understand", json={"text": "x", "step": "role"}).get_json(), {})
+        finally:
+            milap.gnani_post = real
+            os.environ.pop("GNANI_API_KEY", None)
+
 
 if __name__ == "__main__":
     unittest.main()

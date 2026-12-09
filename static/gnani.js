@@ -2,10 +2,10 @@
 (function () {
   let player = null, session = null;
 
-  async function speak(text, onStart) {
+  async function speak(text, onStart, language) {
     const r = await fetch("/api/tts", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text })
+      body: JSON.stringify({ text, language })
     });
     if (!r.ok) throw new Error("tts " + r.status);
     const url = URL.createObjectURL(await r.blob());

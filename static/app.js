@@ -80,7 +80,7 @@
     if (!useGnani) return browserSpeak(msg, english, onDone);
 
     const mine = turn;
-    GnaniVoice.speak(english ? msg.en : msg.hi, () => setState("speaking"))
+    GnaniVoice.speak(msg.text || (english ? msg.en : msg.hi), () => setState("speaking"), msg.language)
       .then(() => { if (mine === turn) onDone(true); })
       .catch(() => { if (mine === turn) browserSpeak(msg, english, onDone); });
   }
@@ -227,7 +227,7 @@
     const english = lang === "en";
 
     setTimeout(showHeard, 0);
-    addMsg("bot", english ? msg.en : msg.rom);
+    addMsg("bot", msg.text || (english ? msg.en : msg.rom));
     stopListening();
 
     speak(msg, english, (ok) => {
@@ -260,6 +260,7 @@
     say,
     api,
     understand: (text, step, mode) => useGnani ? api("POST", "/api/understand", { text, step, mode }) : null,
+    render: (message, sample, language) => useGnani ? api("POST", "/api/say", { message, sample }) : null,
     phone: myPhone,
     onChange: refresh
   });

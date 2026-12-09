@@ -72,6 +72,11 @@ KNOWN_PLACES = {
 }
 
 
+def skill_label(skill):
+    """Known trades have a Roman-Hindi name; any other trade is shown as spoken."""
+    return SKILL_ROMAN.get(skill) or (skill or "").title()
+
+
 def place_label(key):
     return KNOWN_PLACES.get(key) or (key or "").title()
 
@@ -270,20 +275,21 @@ def post_job():
     except (KeyError, TypeError, ValueError):
         return jsonify({"error": "wage and headcount must be numbers"}), 400
     place = resolve_place(db, d.get("place", ""))
-    if d.get("skill") not in SKILL_ROMAN or not place or not 200 <= wage <= 3000:
+    skill = str(d.get("skill") or "").strip().lower()
+    if not re.fullmatch(r"[a-z][a-z \-]{1,29}", skill) or not place or not 200 <= wage <= 3000:
         return jsonify({"error": "invalid skill or wage"}), 400
     new_id = insert_id(
         db,
         "INSERT INTO jobs (employer_phone,skill,place,wage,start_hour,days,headcount,address,created)"
         " VALUES (?,?,?,?,?,?,?,?,?)",
-        (phone, d["skill"], place, wage, int(d.get("start_hour", 8)), int(d.get("days", 1)),
+        (phone, skill, place, wage, int(d.get("start_hour", 8)), int(d.get("days", 1)),
          head, d.get("address", "Employer will share"), time.time()),
     )
     db.commit()
     job = job_dict(db, db.execute("SELECT * FROM jobs WHERE id=?", (new_id,)).fetchone())
     workers = db.execute(
         "SELECT * FROM workers WHERE skill=? AND place=? AND available=1 ORDER BY rating DESC LIMIT ?",
-        (d["skill"], place, head),
+        (skill, place, head),
     ).fetchall()
     return jsonify({"job": job, "workers": [dict(w) for w in workers]})
 
@@ -303,7 +309,7 @@ def dispatch():
     for w in workers:
         send_sms(
             db, w["phone"],
-            f"Milap: {SKILL_ROMAN[job['skill']]} ka kaam, Rs {job['wage']}/din, {when(job['start_hour'])}. "
+            f"Milap: {skill_label(job['skill'])} ka kaam, Rs {job['wage']}/din, {when(job['start_hour'])}. "
             f"Pata: {job['address']}. Malik: {emp['name']} {emp['phone']}.",
         )
         db.execute(
@@ -341,13 +347,13 @@ def accept():
     link = request.url_root.rstrip("/") + "/p/" + code
     send_sms(
         db, phone,
-        f"Milap: Kaam pakka! {SKILL_ROMAN[jd['skill']]}, Rs {jd['wage']}/din, {when(jd['start_hour'])}. "
+        f"Milap: Kaam pakka! {skill_label(jd['skill'])}, Rs {jd['wage']}/din, {when(jd['start_hour'])}. "
         f"Pata: {jd['address']}. Malik: {jd['employer_name']} {jd['employer_phone']}. "
         f"Rating {jd['rating']}/5. Pakki parchi (paisa ka saboot): {link}",
     )
     send_sms(
         db, jd["employer_phone"],
-        f"Milap: Ek {SKILL_ROMAN[jd['skill']]} aapke kaam ke liye aa raha hai (worker {phone[-4:]}). Parchi: {link}",
+        f"Milap: Ek {skill_label(jd['skill'])} aapke kaam ke liye aa raha hai (worker {phone[-4:]}). Parchi: {link}",
     )
     db.commit()
     return jsonify(jd)
@@ -510,7 +516,7 @@ h1{{margin:0;font-size:30px}} small{{color:#7b7566}} .big{{font-size:34px;font-w
 .ok{{color:#2b7a4b}} .bad{{color:#d8432e}} .wait{{color:#c27d00}} .foot{{margin-top:14px;font-size:13px;color:#7b7566}}
 </style></head><body><div class="c">
 <small>MILAP · PAKKI PARCHI</small><h1>मिलाप</h1>
-<div class="big">Rs {jd['wage']} / din</div><small>{e(SKILL_ROMAN[jd['skill']])} · {e(jd['place_label'])} · {jd['days']} din</small>
+<div class="big">Rs {jd['wage']} / din</div><small>{e(skill_label(jd['skill']))} · {e(jd['place_label'])} · {jd['days']} din</small>
 <div class="r"><span>Malik</span><b>{e(jd['employer_name'])} ({mask(jd['employer_phone'])})</b></div>
 <div class="r"><span>Worker</span><b>{mask(m['worker_phone'])}</b></div>
 <div class="r"><span>Tay hua</span><b>{e(when_txt)}</b></div>
@@ -591,6 +597,7 @@ def speech_to_text():
 
 EVON_MODELS = [m for m in (os.environ.get("GNANI_LLM_MODEL"), "evon-v3.5", "gnani-evon-3.5") if m]
 SKILL_IDS = list(SKILL_ROMAN)
+TTS_LANGS = ("hi-IN", "en-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN", "bn-IN", "gu-IN", "pa-IN")
 ASKED = {
     "role": "whether they want to find work or give work",
     "skill": "what kind of work", "place": "where (city or area)", "days": "for how many days",
@@ -604,33 +611,49 @@ EVON_PROMPT = """You read what a caller said to a voice service that matches dai
 The caller may speak any language (Hindi, English, Hinglish, Tamil, Bengali, Marathi, Telugu...) in any script, with spelling mistakes from speech recognition.
 Answer with ONE JSON object and nothing else. Use null for anything not said. Keys:
 "role": "worker" if they want to find work, "employer" if they want to hire or post work
-"skill": the nearest of painter, electrician, loader, driver, mali, mason, helper, domestic. painter = painting, whitewash, putai, rang-rogan. electrician = wiring, fans, bijli. mali = gardener. mason = raj mistri, bricks, tiles, construction. helper = general labour. domestic = maid, cook, cleaning, house work. Choose the closest one even if the word is new to you.
-"place": city or area as said, in lowercase English letters, without words like "mein" or "in"
+"skill": the trade, as a short lowercase English name (1-3 words). Known trades already in the system: %(skills)s. If what they said means the same as one of these (painting, putai, rang-rogan = painter; raj mistri, tiles, bricks = mason; bijli, wiring = electrician; bagwan = mali), use that exact word. Otherwise name the new trade yourself (for example plumber, welder, carpenter, tile fitter).
+"place": city or area as said, in lowercase English letters, without words like "mein" or "in". Places already in the system: %(places)s. Use the exact existing spelling if it is the same place.
 "days": whole number of days (today=1, a week=7, a month=30)
 "wage": whole rupees per day (spoken numbers become digits: "saat sau pachaas"=750, "do hazaar"=2000)
 "count": number of workers
 "answer": "yes" or "no" if they agree or refuse, in any language
 "pick": 1 or 2 if they choose the first or second option
 "repeat": true if they ask to hear it again
-"lang": "en" if they speak English, otherwise "hi"
-The caller was just asked: %s."""
+"lang": BCP-47 code of the language they spoke: hi-IN, en-IN, ta-IN, te-IN, kn-IN, ml-IN, mr-IN, bn-IN, gu-IN or pa-IN (the closest one; Bhojpuri, Awadhi, Maithili, Haryanvi, Rajasthani etc. are hi-IN)
+The caller was just asked: %(asked)s."""
+
+
+def known_vocab():
+    db = get_db()
+    skills = {r[0] for r in db.execute("SELECT skill FROM jobs UNION SELECT skill FROM workers") if r[0]}
+    places = {r[0] for r in db.execute("SELECT place FROM jobs UNION SELECT place FROM workers") if r[0]}
+    return ", ".join(sorted(skills | set(SKILL_IDS))), ", ".join(sorted(places)[:60]) or "none yet"
+
+
+def evon_chat(system, user, max_tokens=1500):
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    for model in EVON_MODELS:
+        r = gnani_post("/v1/chat/completions", timeout=25, json={
+            "model": model, "messages": messages, "temperature": 0, "max_tokens": max_tokens, "stream": False})
+        if r is not None:
+            try:
+                return r.json()["choices"][0]["message"].get("content") or ""
+            except (ValueError, KeyError, IndexError, TypeError):
+                return None
+    return None
 
 
 def evon_understand(text, step):
-    messages = [{"role": "system", "content": EVON_PROMPT % ASKED.get(step, "something")},
-                {"role": "user", "content": text}]
-    for model in EVON_MODELS:
-        r = gnani_post("/v1/chat/completions", timeout=25, json={
-            "model": model, "messages": messages, "temperature": 0, "max_tokens": 1500, "stream": False})
-        if r is None:
-            continue
-        try:
-            content = r.json()["choices"][0]["message"].get("content") or ""
-            found = re.search(r"\{.*\}", content, re.S)
-            return json.loads(found.group(0)) if found else None
-        except (ValueError, KeyError, IndexError, TypeError):
-            return None
-    return None
+    skills, places = known_vocab()
+    system = EVON_PROMPT % {"asked": ASKED.get(step, "something"), "skills": skills, "places": places}
+    content = evon_chat(system, text)
+    if content is None:
+        return None
+    try:
+        found = re.search(r"\{.*\}", content, re.S)
+        return json.loads(found.group(0)) if found else None
+    except ValueError:
+        return None
 
 
 def clean_understood(raw):
@@ -645,14 +668,15 @@ def clean_understood(raw):
         return n if lo <= n <= hi else None
 
     place = str(raw.get("place") or "").strip().lower()[:40]
+    skill = str(raw.get("skill") or "").strip().lower()
     return {
         "role": raw.get("role") if raw.get("role") in ("worker", "employer") else None,
-        "skill": raw.get("skill") if raw.get("skill") in SKILL_IDS else None,
+        "skill": skill if re.fullmatch(r"[a-z][a-z \-]{1,29}", skill) else None,
         "place": place if len(place) >= 2 else None,
         "days": num("days", 1, 30), "wage": num("wage", 200, 3000), "count": num("count", 1, 20),
         "answer": raw.get("answer") if raw.get("answer") in ("yes", "no") else None,
         "pick": num("pick", 1, 2), "repeat": raw.get("repeat") is True,
-        "lang": "en" if raw.get("lang") == "en" else "hi",
+        "lang": raw.get("lang") if raw.get("lang") in TTS_LANGS else "hi-IN",
     }
 
 
@@ -667,6 +691,23 @@ def understand():
     return jsonify(clean_understood(raw) if raw else {})
 
 
+SAY_PROMPT = """You are the voice of Milap, a phone service for daily-wage workers in India.
+Rewrite the MESSAGE as one short, natural spoken sentence (or two) in the same language, dialect, script and level of formality as the caller's SAMPLE.
+Example: if the sample is in Bhojpuri written in Devanagari, answer in Bhojpuri in Devanagari; if it is Hinglish in Roman letters, answer in Hinglish; if it is Tamil, answer in Tamil script.
+Keep every number, name, rupee amount and the final question or instruction exactly as meant. Do not add anything. Output only the rewritten text."""
+
+
+@app.post("/api/say")
+def say():
+    d = request.get_json(force=True, silent=True) or {}
+    message, sample = str(d.get("message", ""))[:500], str(d.get("sample", ""))[:200]
+    if not gnani_key() or not message or not sample:
+        return jsonify({})
+    content = evon_chat(SAY_PROMPT, "SAMPLE: %s\nMESSAGE: %s" % (sample, message), max_tokens=1200)
+    text = re.sub(r"<think>.*?</think>", "", content or "", flags=re.S).strip().strip('"')
+    return jsonify({"text": text} if 1 <= len(text) <= 600 else {})
+
+
 @app.post("/api/tts")
 def text_to_speech():
     if not gnani_key():
@@ -675,10 +716,12 @@ def text_to_speech():
     text = str(d.get("text", "")).strip()
     if not text or len(text) > 600:
         return jsonify({"error": "text missing or too long"}), 400
+    lang = d.get("language") if d.get("language") in TTS_LANGS else None
     r = gnani_post("/api/v1/tts/inference", json={
         "text": text,
         "model": "timbre-v3.0",
         "voice": GNANI_VOICE,
+        **({"language": lang} if lang else {}),
         "audio_config": {"sample_rate": 16000, "encoding": "linear_pcm", "num_channels": 1,
                          "sample_width": 2, "container": "wav"},
     })

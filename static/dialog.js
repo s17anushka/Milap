@@ -21,7 +21,7 @@
   const cat = (a, b) => mk(a.rom + " " + b.rom, a.hi + " " + b.hi, a.en + " " + b.en);
 
   const lab = {
-    skill: (id) => ({ rom: SK_ROM[id], hi: N.SKILLS[id].hi, en: N.SKILLS[id].en }),
+    skill: (id) => N.SKILLS[id] ? { rom: SK_ROM[id], hi: N.SKILLS[id].hi, en: N.SKILLS[id].en } : (() => { const t = String(id); return { rom: t, hi: t, en: t }; })(),
     place: (id) => N.PLACES[id] ? { rom: PL_ROM[id], hi: N.PLACES[id].hi, en: N.PLACES[id].en } : (() => { const t = String(id).replace(/\b\w/g, (c) => c.toUpperCase()); return { rom: t, hi: t, en: t }; })(),
     days: (d) => d === 1 ? { rom: "aaj ke liye", hi: "आज के लिए", en: "for today" }
       : d === 7 ? { rom: "hafte bhar", hi: "हफ्ते भर", en: "for a week" }
@@ -84,16 +84,27 @@
       this.api = deps.api;
       this.phone = deps.phone || "91" + String(Math.floor(Math.random() * 1e8)).padStart(8, "0");
       this.onChange = deps.onChange || (() => {});
+      this.render = deps.render || null; // optional: (meaning, sample, lang) -> text in the caller's own language
       this.understand = deps.understand || null; // optional: (text, step, mode) -> fields from Evon
       this.reset();
     }
     reset() {
       this.step = "role"; this.mode = null; this.d = {}; this.fails = {};
-      this.nudged = false; this.prefix = null; this.rate = null; this.lang = "hi"; this.last = null; this.ev = {}; this.choice = null; this.jobs = []; this.picked = null; this.posted = null;
+      this.nudged = false; this.prefix = null; this.rate = null; this.lang = "hi"; this.last = null; this.ev = {}; this.sample = null; this.bcp = null; this.chain = Promise.resolve(); this.choice = null; this.jobs = []; this.picked = null; this.posted = null;
     }
     speak(msg) {
       if (this.prefix) { const p = this.prefix; this.prefix = null; msg = { rom: p.rom + " " + msg.rom, hi: p.hi + " " + msg.hi, en: p.en + " " + msg.en }; }
-      this.last = msg; this.say(msg, this.lang);
+      // one at a time and in order, because rewriting in the caller's language takes a moment
+      return (this.chain = this.chain.then(() => this.deliver(msg)).catch(() => {}));
+    }
+    async deliver(msg) {
+      if (this.render && this.sample) {
+        try {
+          const r = await this.render(msg.en, this.sample, this.bcp);
+          if (r && r.text) msg = { rom: r.text, hi: r.text, en: r.text, text: r.text, language: this.bcp };
+        } catch (_) { /* the written Hindi/English message is used */ }
+      }
+      this.last = msg; this.say(msg, msg.text ? "x" : this.lang);
     }
     start() { this.reset(); this.speak(M.greet); }
     startAs(role) { // role comes from the button, so nothing to parse
@@ -115,10 +126,11 @@
       if (!text) return this.speak(M.noise);
       const conf = confidence == null || confidence === 0 ? 1 : confidence;
       this.lang = N.detectLang(text); // per utterance, not per call
+      this.sample = text;
       if (N.isRepeat(text) && this.last) return this.speak(this.last);
       if (this.choice && (await this.tryChoice(text))) return;
       await this.understandText(text);
-      if (this.ev.lang === "en" || this.ev.lang === "hi") this.lang = this.ev.lang;
+      if (this.ev.lang) { this.bcp = this.ev.lang; this.lang = this.ev.lang.startsWith("en") ? "en" : "hi"; }
       if (this.ev.repeat && this.last) return this.speak(this.last);
       const h = this["on_" + this.step];
       if (!h) return this.speak(M.greet);
@@ -137,7 +149,7 @@
     evField(field) {
       const v = this.ev[field];
       if (v == null || v === "") return null;
-      if (field === "skill") return SK_ORDER.includes(v) ? v : null;
+      if (field === "skill") { const s = String(v).trim().toLowerCase(); return /^[a-z][a-z \-]{1,29}$/.test(s) ? s : null; }
       if (field === "place") { const s = String(v).trim().toLowerCase(); return s.length >= 2 ? (N.parsePlace(s) || N.extractPlace(s) || s) : null; }
       const n = Math.round(Number(v));
       if (!isFinite(n)) return null;

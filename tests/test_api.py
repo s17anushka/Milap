@@ -154,6 +154,31 @@ class Api(unittest.TestCase):
             milap.gnani_post = real
             os.environ.pop("GNANI_API_KEY", None)
 
+    def test_any_trade_and_say_it_back_in_callers_language(self):
+        j = self.post(skill="plumber", place="bhopal", wage=800)["job"]
+        self.assertEqual(j["skill"], "plumber")
+        self.assertEqual(len(self.c.get("/api/jobs?skill=plumber&place=bhopal").get_json()), 1)
+        self.assertEqual(self.c.post("/api/jobs", json={"skill": "<b>x</b>", "place": "a1", "wage": 700}).status_code, 400)
+
+        class R:
+            def __init__(self, c): self.c = c
+            def json(self): return {"choices": [{"message": {"content": self.c}}]}
+        os.environ["GNANI_API_KEY"] = "fake"
+        real, seen = milap.gnani_post, []
+        try:
+            def fake(path, **kw):
+                seen.append(kw.get("json", {}))
+                return R("<think>x</think>बिल्कुल, भोपाल में प्लंबर का काम, आठ सौ रुपये। ठीक है?")
+            milap.gnani_post = fake
+            r = self.c.post("/api/say", json={"message": "Plumber work in Bhopal, 800 rupees. Is that right?", "sample": "हमका नल वाला काम चाही"}).get_json()
+            self.assertIn("भोपाल", r["text"]); self.assertNotIn("think", r["text"])
+            milap.gnani_post = lambda path, **kw: (seen.append(kw["json"]), R('{"skill":"plumber"}'))[1]
+            self.assertEqual(self.c.post("/api/understand", json={"text": "nal wala", "step": "skill"}).get_json()["skill"], "plumber")
+            self.assertIn("plumber", seen[-1]["messages"][0]["content"])  # trades already in the data are given to Evon
+        finally:
+            milap.gnani_post = real
+            os.environ.pop("GNANI_API_KEY", None)
+
 
 if __name__ == "__main__":
     unittest.main()
